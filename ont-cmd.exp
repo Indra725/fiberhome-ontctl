@@ -1,0 +1,114 @@
+#!/data/data/com.termux/files/usr/bin/expect -f
+# ont-cmd.exp - otomasi telnet ONT milik sendiri.
+# Env: ONT_HOST ONT_PORT ONT_USER ONT_PASS ONT_MODE ONT_LAN ONT_ACT ONT_ENABLE
+#   ONT_MODE = root (interaktif) | uplink (pindah uplink PON->LAN) | probe (dump config)
+#   ONT_ACT  = apply | revert   (untuk uplink)
+set timeout 25
+set host  $env(ONT_HOST)
+set port  $env(ONT_PORT)
+set user  $env(ONT_USER)
+set pass  $env(ONT_PASS)
+set mode  [expr {[info exists env(ONT_MODE)] ? $env(ONT_MODE) : "root"}]
+set lan   [expr {[info exists env(ONT_LAN)] ? $env(ONT_LAN) : "ge0/1"}]
+set act   [expr {[info exists env(ONT_ACT)] ? $env(ONT_ACT) : "apply"}]
+set dumpdir [expr {[info exists env(ONT_DUMPDIR)] ? $env(ONT_DUMPDIR) : ""}]
+
+set PROMPT {[#>] ?$}
+set BAD {(?i)(incorrect|invalid|failed|denied|wrong|access denied|login error)}
+
+proc say {m} { puts "\n>>> $m" }
+proc drain {} {
+  global PROMPT
+  expect {
+    -re $PROMPT { }
+    timeout { }
+    eof { }
+  }
+}
+proc sendc {c} {
+  global PROMPT
+  send -- "$c\r"
+  expect {
+    -re $PROMPT { }
+    timeout { say "timeout setelah: $c" }
+    eof { }
+  }
+}
+
+say "Koneksi telnet $host:$port (user=$user)"
+spawn telnet $host $port
+
+expect {
+  -re {(?i)(login|username|user name)\s*[:>]} { send -- "$user\r" }
+  -re {(?i)password\s*[:>]}                    { send -- "$pass\r" }
+  timeout { say "tidak ada prompt login (port 23 masih tertutup?)"; exit 3 }
+}
+
+expect {
+  -re {(?i)password\s*[:>]} { send -- "$pass\r" }
+  -re $PROMPT { }
+  timeout { }
+}
+expect {
+  -re $PROMPT { }
+  -re $BAD    { say "Login ditolak."; exit 4 }
+  timeout     { say "Tidak ada prompt."; exit 5 }
+}
+drain
+
+# Naik ke mode Config# bila perlu (CLI FiberHome: User> -> enable -> Config#)
+if {[info exists env(ONT_ENABLE)]} {
+  say "enable (privilege) ..."
+  send -- "enable\r"
+  expect {
+    -re {(?i)password\s*[:>]} { send -- "$env(ONT_ENABLE)\r" }
+    -re $PROMPT { }
+    timeout { }
+  }
+  expect {
+    -re $PROMPT { }
+    -re $BAD    { say "enable ditolak."; exit 6 }
+    timeout     { }
+  }
+  drain
+}
+
+if {$mode eq "uplink"} {
+  if {$act eq "revert"} {
+    say "REVERT: hapus route default lewat LAN, kembalikan ke PON..."
+    sendc "configure terminal"
+    sendc "no ip route 0.0.0.0 0.0.0.0 ethernet $lan"
+    sendc "write memory"
+  } else {
+    say "APPLY: uplink PON -> port LAN $lan ..."
+    sendc "configure terminal"
+    sendc "interface ethernet $lan"
+    sendc "no shutdown"
+    sendc "ip address dhcp"
+    sendc "exit"
+    sendc "ip route 0.0.0.0 0.0.0.0 ethernet $lan"
+    sendc "write memory"
+  }
+  say "Verifikasi:"
+  sendc "show interface brief"
+  sendc "show ip route"
+  sendc "exit"
+  expect eof
+  say "Selesai."
+  exit 0
+}
+
+if {$mode eq "probe"} {
+  say "PROBE: dump konfigurasi (read-only)..."
+  sendc "?"
+  sendc "show running-config"
+  sendc "show wan"
+  sendc "show interface brief"
+  sendc "exit"
+  expect eof
+  exit 0
+}
+
+# mode root -> shell interaktif
+say "Shell/CLI siap. Ketik exit / logout untuk keluar."
+interact
