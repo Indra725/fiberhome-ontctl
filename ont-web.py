@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""
+ont-web.py - Web UI (blue theme + DAFFIYANER) untuk ontctl.
+Murni stdlib (tanpa pip tambahan): server HTTP lokal + API.
+  Jalankan:  python3 ont-web.py            (default port 8080)
+             python3 ont-web.py --port 9000 --host 0.0.0.0
+Buka browser: http://127.0.0.1:8080  (di HP: http://<IP-ponsel>:8080)
+Etika: hanya perangkat milik sendiri; tombol merubah perangkat butuh centang
+kepemilikan (consent) di halaman.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+if BASE not in sys.path:
+    sys.path.insert(0, BASE)
+try:
+    import ont_fiberhome as fh
+except Exception:  # pragma: no cover
+    fh = None
+
+GATEWAYS = ["192.168.1.1", "192.168.100.1", "192.168.8.1", "192.168.3.1", "10.0.0.1"]
+UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Mobile"
+
+# ---- util jaringan -----------------------------------------------------------
+def port_state(ip: str, port: int, timeout: float = 2.0) -> str:
+    try:
+        s = socket.create_connection((ip, port), timeout=timeout)
+        s.close()
+        return "open"
+    except OSError:
+        return "closed"
+
+
+def banner(ip: str, port: int, wait: float = 1.2) -> str:
+    try:
+        s = socket.create_connection((ip, port), timeout=2.0)
+        s.settimeout(0.3)
+        buf = b""
+        end = time.monotonic() + wait
+        while time.monotonic() < end and len(buf) < 2048:
+            try:
+                part = s.recv(1024)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if not part:
+                break
+            buf += part
+        s.close()
+        return "".join(chr(b) if 32 <= b < 127 or b in (9, 10) else " " for b in buf).strip()[:180]
+    except OSError:
+        return ""
+
+
+def http_title(ip: str, port: int = 80) -> dict:
+    for scheme in ("http", "https"):
+        url = f"{scheme}://{ip}:{port}/"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA}, method="GET")
+            with urllib.request.urlopen(req, timeout=4) as r:
+                body = r.read(200000).decode("utf-8", "replace")
+                m = re.search(r"(?is)<title>(.*?)</title>", body)
+                return {"ok": True, "scheme": scheme, "server": r.headers.get("Server") or "",
+                        "title": (m.group(1).strip()[:120] if m else "")}
+        except Exception:
+            continue
+    return {"ok": False, "scheme": "http", "server": "", "title": ""}
+
+
+def local_gateway_candidates() -> list[str]:
+    out = []
+    try:
+        r = subprocess.run(["ip", "route"], capture_output=True, text=True, timeout=3)
+        for line in r.stdout.splitlines():
+            if line.startswith("default"):
+                parts = line.split()
+                if len(parts) >= 3:
+                    out.append(parts[2])
+    except Exception:
+        pass
+    for g in out + GATEWAYS:
+        if g not in out:
+            out.append(g)
+    return out[:8]
+
+
+def arp_mac(ip: str) -> str:
+    try:
+        r = subprocess.run(["ip", "neigh", "show", ip], capture_output=True, text=True, timeout=3)
+        m = re.search(r"([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", r.stdout)
+        return m.group(0).replace(":", "").upper()[:12] if m else ""
+    except Exception:
+        return ""
+
+# ---- task runner sederhana ---------------------------------------------------
+class Task:
+    def __init__(self, name: str):
+        self.name = name
+        self.log = []
+        self.done = False
+        self.t = threading.Thread(target=self._run, daemon=True)
+        self.t.start()
+
+    def _run(self):
+        try:
+            self.work()
+        except Exception as e:  # noqa: BLE001
+            self.write(f"[error] {e}")
+        self.done = True
+
+    def work(self):  # override
+        pass
+
+    def write(self, line: str):
+        self.log.append(str(line))
+        if len(self.log) > 400:
+            self.log = self.log[-400:]
+
+    def json(self):
+        return {"name": self.name, "done": self.done,
+                "log": "\n".join(self.log[-120:])}
+
+
+class CmdTask(Task):
+    def __init__(self, name, argv, env=None):
+        self.argv, self.env = argv, env
+        super().__init__(name)
+
+    def work(self):
+        e = dict(os.environ)
+        if self.env:
+            e.update(self.env)
+        self.write("$ " + " ".join(str(a) for a in self.argv))
+        p = subprocess.Popen(self.argv, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, env=e)
+        for line in p.stdout:
+            self.write(line.rstrip())
+        p.wait()
+        self.write(f"[selesai rc={p.returncode}]")
+
+
+TASKS: dict[str, Task] = {}
+
+
+def _run_task(t: Task) -> str:
+    key = f"{int(time.time())}-{len(TASKS)}"
+    TASKS[key] = t
+    return key
+
+
+# ---- aksi API ----------------------------------------------------------------
+def action_detect(ip: str) -> dict:
+    http = http_title(ip)
+    t23, t22, t80 = (port_state(ip, p) for p in (23, 22, 80))
+    mac = arp_mac(ip)
+    return {"ip": ip, "web": http, "ports": {"23": t23, "22": t22, "80": t80},
+            "mac": mac}
+
+
+def action_pass(mac: str) -> dict:
+    mac = (mac or "").strip().upper()
+    if not mac or not re.match(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$", mac):
+        return {"ok": False, "error": "format MAC salah, contoh AA:BB:CC:DD:EE:FF"}
+    return {"ok": True, "mac": mac, "superadmin": fh.gen_superadmin(mac),
+            "telnet": fh.gen_telnet(mac)}
+
+
+def action_probe(ip: str, mac: str) -> dict:
+    r = fh.probe_telnet(ip, 23, mac=mac or None)
+    return {"ok": r["ok"], "user": r["user"], "password": r["password"],
+            "prompt": r["prompt"], "tried": r["tried"], "note": r["note"]}
+
+
+class EnableTask(Task):
+    def __init__(self, ip: str):
+        self.ip = ip
+        super().__init__("enable-telnet")
+
+    def work(self):
+        self.write(f"Target: {self.ip}")
+        if port_state(self.ip, 23) == "open":
+            self.write("Port 23 SUDAH terbuka. Langsung ke menu Shell/Uplink.")
+            return
+        self.write("Port 23 masih tertutup. Ikuti di browser web admin (superadmin):")
+        self.write("  1) Buka http://{0} -> login admin (password: menu Password)".format(self.ip))
+        self.write("  2) Menu: Security > ACL Settings / LAN Service")
+        self.write("  3) Enable Telnet (LAN) lalu Apply.")
+        self.write("  Menunggu port 23 terbuka (maks 120 detik) ...")
+        for _ in range(40):
+            if port_state(self.ip, 23) == "open":
+                self.write("  -> Port 23 TERBUKA. Lanjut ke Shell / Uplink.")
+                return
+            time.sleep(3)
+        self.write("  Waktu habis. Setelah switch aktif, buka kembali menu ini.")
+
+
+def action_enable(ip: str) -> str:
+    return _run_task(EnableTask(ip))
+
+
+def action_uplink(ip: str, lan: str, revert: bool) -> str:
+    args = [sys.executable]  # placeholder jika sub proses; pakai ontctl langsung
+    sh = os.path.join(BASE, "ontctl.sh")
+    cmd = [sh, "uplink", lan, ip, "--consent"]
+    if revert:
+        cmd.append("--revert")
+    return _run_task(CmdTask("uplink-" + ("revert" if revert else "apply"), cmd))
+
+
+HANDLERS = {"detect": action_detect, "pass": action_pass, "probe": action_probe,
+            "enable": action_enable, "uplink": action_uplink}
+
+_HTML = os.path.join(BASE, "web", "index.html")
+PAGE = open(_HTML, encoding="utf-8").read() if os.path.isfile(_HTML) else "<h1>DAFFIYANER</h1>""" 
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):  # noqa
+        pass
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send(self, data: bytes, ctype: str):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):  # noqa
+        if self.path == "/" or self.path.startswith("/?"):
+            return self._send(PAGE.encode("utf-8"), "text/html; charset=utf-8")
+        if self.path.startswith("/api/info"):
+            return self._json({"app": "DAFFIYANER ONT Controller", "ok": True,
+                               "python": sys.version.split()[0],
+                               "fh": bool(fh), "time": time.strftime("%H:%M:%S")})
+        if self.path.startswith("/api/log"):
+            key = self.path.split("=", 1)[1] if "=" in self.path else ""
+            t = TASKS.get(key)
+            return self._json(t.json() if t else {"error": "task tidak ada"})
+        return self._send(b"404", "text/plain")
+
+    def do_POST(self):  # noqa
+        ln = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(ln)
+        if self.path.startswith("/api/action"):
+            try:
+                data = json.loads(raw)
+            except Exception:
+                return self._json({"error": "json tidak valid"}, 400)
+            action = data.get("action")
+            ip = (data.get("ip") or "192.168.1.1").strip()
+            if action == "detect":
+                return self._json(action_detect(ip))
+            if action == "pass":
+                return self._json(action_pass(data.get("mac") or ""))
+            if action == "probe":
+                return self._json(action_probe(ip, data.get("mac") or ""))
+            if action in ("enable", "uplink"):
+                consent = bool(data.get("consent"))
+                if not consent:
+                    return self._json({"error": "centang dulu: perangkat ini milik saya",
+                                       "need_consent": True}, 400)
+                if action == "enable":
+                    return self._json({"task": action_enable(ip)})
+                lan = data.get("lan") or "ge0/1"
+                revert = bool(data.get("revert"))
+                return self._json({"task": action_uplink(ip, lan, revert)})
+            return self._json({"error": f"aksi tak dikenal: {action}"}, 400)
+        if self.path.startswith("/api/upload"):
+            try:
+                import email.parser
+                import email.policy
+                ct = self.headers.get("Content-Type") or "multipart/form-data; boundary=x"
+                pre = ("MIME-Version: 1.0\r\nContent-Type: " + ct + "\r\n\r\n").encode()
+                msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(pre + raw)
+                payload = None
+                for part in msg.walk():
+                    if part.get_content_maintype() == "application" or \
+                       part.get_filename():
+                        payload = part.get_payload(decode=True) or b""
+                        filename = part.get_filename() or "config.bin"
+                if not payload:
+                    return self._json({"error": "tidak ada file terkirim"}, 400)
+                tmp = os.path.join(BASE, ".uploads")
+                os.makedirs(tmp, exist_ok=True)
+                p = os.path.join(tmp, "upload_" + str(int(time.time())) + ".bin")
+                open(p, "wb").write(payload)
+                res = fh.decode_file(p)
+                return self._json(res | {"file": filename})
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": str(e)}, 500)
+        return self._json({"error": "not found"}, 404)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="ont-web",
+                                 description="DAFFIYANER ONT Controller (Web UI)")
+    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--port", type=int, default=8080)
+    a = ap.parse_args()
+    print(f"DAFFIYANER ONT Controller berjalan di  http://127.0.0.1:{a.port}")
+    print("Di HP lain di jaringan sama: http://<IP-ponsel>:8080  (lihat: ip -4 addr)")
+    try:
+        ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    main()

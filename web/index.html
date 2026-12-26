@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DAFFIYANER · ONT Controller</title>
+<style>
+  :root{
+    --bg1:#071b42; --bg2:#0d3f9e; --accent:#4da6ff; --accent2:#8fd0ff;
+    --card:rgba(255,255,255,.96); --ink:#10233f; --muted:#64748b;
+    --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    min-height:100vh;color:#fff;
+    background:linear-gradient(160deg,var(--bg1) 0%,var(--bg2) 55%,#1454c8 100%) fixed;
+  }
+  .wrap{max-width:1024px;margin:0 auto;padding:20px 16px 60px}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:8px 0 6px}
+  .logo{display:flex;align-items:center;gap:12px}
+  .logo svg{filter:drop-shadow(0 4px 10px rgba(0,0,0,.35))}
+  .brand .t{font-size:26px;font-weight:800;letter-spacing:2px;
+    background:linear-gradient(90deg,#fff,#8fd0ff);-webkit-background-clip:text;
+    -webkit-text-fill-color:transparent;line-height:1}
+  .brand .s{font-size:12px;letter-spacing:4px;color:var(--accent2);opacity:.9;
+    text-transform:uppercase;margin-top:4px}
+  .status{font-size:12px;color:#cfe4ff;margin-left:auto;text-align:right;line-height:1.5}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:18px}
+  .card{background:var(--card);color:var(--ink);border-radius:16px;padding:16px;
+    box-shadow:0 10px 30px rgba(0,0,20,.25);display:flex;flex-direction:column;gap:10px}
+  .card h3{font-size:15px;display:flex;align-items:center;gap:8px}
+  .card h3 .ic{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
+    background:#e6f2ff;color:var(--bg2);font-size:16px}
+  .card p{font-size:12.5px;color:var(--muted);margin-top:-4px}
+  input,button{width:100%;border-radius:10px;border:1px solid #cbd5e1;padding:10px 12px;
+    font-size:14px;font-family:inherit}
+  input:focus{outline:2px solid var(--accent);border-color:transparent}
+  .row{display:flex;gap:8px}
+  .row input{flex:1}
+  button{cursor:pointer;font-weight:700;background:linear-gradient(90deg,var(--bg2),#1454c8);
+    color:#fff;border:none;transition:.15s}
+  button:hover{filter:brightness(1.12);transform:translateY(-1px)}
+  button.ghost{background:#eef4ff;color:var(--bg2);border:1px solid #cfe0ff}
+  button:disabled{opacity:.55;cursor:not-allowed;transform:none}
+  .chk{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--muted)}
+  .chk input{width:16px;height:16px}
+  .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
+  .b-open{background:#dcfce7;color:var(--ok)} .b-closed{background:#fee2e2;color:var(--bad)}
+  .keyval{font-size:13px;display:grid;grid-template-columns:110px 1fr;gap:4px 10px}
+  .keyval b{color:var(--muted);font-weight:600}
+  .keyval code{font-size:13px;background:#f1f5f9;padding:2px 6px;border-radius:6px}
+  .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+  .log{background:#04122e;color:#a8e0ff;border-radius:12px;padding:12px;font-family:
+    ui-monospace,Consolas,monospace;font-size:12px;white-space:pre-wrap;height:210px;
+    overflow:auto;line-height:1.5}
+  details.results{background:#f8fbff;border:1px solid #dbe7ff;border-radius:12px;padding:10px 12px}
+  details.results summary{cursor:pointer;font-weight:700;color:var(--bg2)}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0}
+  th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+  .warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:10px;
+    padding:10px;font-size:12.5px}
+  .foot{color:#cfe4ff;opacity:.75;font-size:12px;margin-top:22px;line-height:1.6;text-align:center}
+  ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#335;border-radius:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">
+      <svg width="52" height="52" viewBox="0 0 64 64" aria-hidden="true">
+        <defs>
+          <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#5ab9ff"/><stop offset="1" stop-color="#0d7bff"/>
+          </linearGradient>
+        </defs>
+        <circle cx="32" cy="32" r="29" fill="url(#lg)" stroke="#bfe3ff" stroke-width="3"/>
+        <circle cx="32" cy="32" r="11" fill="#fff" opacity=".95"/>
+        <g stroke="#0d3f9e" stroke-width="3.2" stroke-linecap="round">
+          <path d="M32 43 L32 60 M32 4 L32 21 M43 21 A11 11 0 0 1 43 43 M21 21 A11 11 0 0 0 21 43"/>
+        </g>
+        <circle cx="32" cy="32" r="3.5" fill="#0d3f9e"/>
+      </svg>
+      <div class="brand">
+        <div class="t">DAFFIYANER</div>
+        <div class="s">ONT Controller</div>
+      </div>
+    </div>
+    <div class="status" id="info">memuat…</div>
+  </header>
+
+  <div class="grid">
+    <!-- Detect -->
+    <section class="card">
+      <h3><span class="ic">📡</span>Deteksi ONT</h3>
+      <p>Fingerprint web + cek port 23/22/80 + MAC.</p>
+      <div class="row">
+        <input id="ip" placeholder="IP ONT (default gateway)" value="192.168.1.1">
+        <button class="ghost" onclick="go('detect')">Deteksi</button>
+      </div>
+      <div id="r-detect" class="keyval"></div>
+      <div id="p-detect" style="font-size:12px"></div>
+    </section>
+
+    <!-- Password -->
+    <section class="card">
+      <h3><span class="ic">🔑</span>Password Perangkat</h3>
+      <p>Dari MAC milikmu → superadmin web + telnet.</p>
+      <div class="row">
+        <input id="mac" placeholder="AA:BB:CC:DD:EE:FF" style="text-transform:uppercase">
+        <button class="ghost" onclick="go('pass')">Buat</button>
+      </div>
+      <div id="r-pass" class="keyval"></div>
+    </section>
+
+    <!-- Probe / Test login -->
+    <section class="card">
+      <h3><span class="ic">🔌</span>Uji Telnet (probe)</h3>
+      <p>Coba kredensial pabrik perangkatmu (bukan brute force).</p>
+      <button class="ghost" onclick="go('probe')">Uji Telnet</button>
+      <div id="r-probe" class="keyval"></div>
+    </section>
+
+    <!-- Enable telnet -->
+    <section class="card">
+      <h3><span class="ic">⚙️</span>Aktifkan Telnet</h3>
+      <p>Bila port 23 tertutup: panduan + tunggu sampai terbuka.</p>
+      <label class="chk"><input type="checkbox" id="c-enable">
+        <span>Ya, ini perangkat milik saya</span></label>
+      <button onclick="startEnable()">Aktifkan Telnet</button>
+    </section>
+
+    <!-- Uplink -->
+    <section class="card">
+      <h3><span class="ic">🔄</span>Uplink PON → LAN</h3>
+      <p>Pindahkan uplink ke port LAN (ubah menu web yang terkunci).</p>
+      <div class="row">
+        <input id="lan" placeholder="ge0/4" value="ge0/4">
+        <button id="u-btn" class="ghost" onclick="startUplink(false)">Apply</button>
+      </div>
+      <div class="row">
+        <button class="ghost" onclick="startUplink(true)">↩ Revert</button>
+        <label class="chk"><input type="checkbox" id="c-uplink">
+          <span>Perangkat milik saya</span></label>
+      </div>
+    </section>
+
+    <!-- Decode config -->
+    <section class="card">
+      <h3><span class="ic">🧾</span>Decode Config</h3>
+      <p>Upload config backup biar terbaca + cari password admin.</p>
+      <input type="file" id="cfg" accept=".bin,.cfg,.xml,.txt">
+      <button class="ghost" onclick="uploadCfg()">Decode &amp; Telusuri</button>
+      <div id="r-cfg"></div>
+    </section>
+  </div>
+
+  <h3 style="margin:22px 0 8px;font-size:15px">📋 Log / Hasil Aksi</h3>
+  <div class="log" id="log">(hasil aksi muncul di sini)</div>
+
+  <div class="foot">
+    DAFFIYANER ONT Controller — <b>hanya untuk perangkat milik sendiri</b>.<br>
+    Tanpa brute force massal · tanpa backdoor · tanpa pemindaian lintas-perangkat.
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+let taskTimer=null;
+const clean=v=>(v||'')+'';
+function sx(id,v){$(id).innerHTML=v||''}
+function esc(s){return clean(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function badge(s){return '<span class="badge b-'+(s==='open'?'open':'closed')+'">'+esc(s)+'</span>'}
+function pp(kv){return Object.entries(kv||{}).map(([k,v])=>
+  '<b>'+esc(k)+'</b><code class="mono">'+esc(v===null?'-':String(v))+'</code>').join('')}
+
+async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',
+  headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});
+  return r.json()}
+function ipv(){return ($('ip').value||'192.168.1.1').trim()}
+
+async function go(a){
+  const ip=ipv();
+  if(a==='detect'){sx('r-detect','<b>memindai…</b>');$('p-detect').innerHTML=''
+    const d=await api('/api/action',{action:'detect',ip});
+    $('p-detect').innerHTML='port: 23 '+badge(d.ports['23'])+' · 22 '+badge(d.ports['22'])
+      +' · 80 '+badge(d.ports['80'])+' · server: '+esc(d.web.server||'-');
+    sx('r-detect',pp({Judul:d.web.title,Server:d.web.server,MAC:d.mac}));
+    if(d.mac&&!/^[0-9A-F]{12}$/.test(d.mac||' ')[0]){} }
+  if(a==='pass'){const m=$('mac').value.trim().toUpperCase();const d=await api('/api/action',{action:'pass',mac:m});
+    if(d.ok){sx('r-pass',pp({MAC:d.mac,superadmin:d.superadmin,telnet:d.telnet}))}
+    else{logOut('✗ '+esc(d.error))} }
+  if(a==='probe'){sx('r-probe','<b>mencoba…</b>');const d=await api('/api/action',{action:'probe',ip,mac:$('mac').value});
+    sx('r-probe',pp({user:d.user,password:d.password,prompt:d.prompt,tried:d.tried,note:d.note}));
+    logOut((d.ok?'✓ BERHASIL: ':'✗ gagal: ')+esc(d.user+' / '+d.password)+'  ('+esc(d.note||'')+')') }
+}
+
+function logOut(s){$('log').innerHTML=(s||'')+'\n'+(new Date().toLocaleTimeString())+' — '+($('log').innerText==='(hasil aksi muncul di sini)'?'':$('log').innerHTML)}
+function poll(key){if(taskTimer)clearInterval(taskTimer)
+  taskTimer=setInterval(async()=>{const d=await api('/api/log?t='+key);
+    $('log').innerText=($('log').innerText===''?'':$('log').innerText+'\n') + d.log;
+    $('log').scrollTop=$('log').scrollHeight;
+    if(d.done)clearInterval(taskTimer)},900)}
+
+async function startEnable(){if(!$('c-enable').checked){logOut('⚠ centang dulu "ini perangkat milik saya"');return}
+  const d=await api('/api/action',{action:'enable',ip:ipv(),consent:true});
+  if(d.task){$('log').innerText='';poll(d.task)}else logOut('✗ '+esc(d.error))}
+
+async function startUplink(revert){if(!$('c-uplink').checked){logOut('⚠ centang dulu "perangkat milik saya"');return}
+  const lan=$('lan').value||'ge0/4';
+  const d=await api('/api/action',{action:'uplink',ip:ipv(),lan,revert,consent:true});
+  if(d.task){$('log').innerText='';poll(d.task)}else logOut('✗ '+esc(d.error))}
+
+async function uploadCfg(){const f=$('cfg').files[0];if(!f){logOut('⚠ pilih file config dulu');return}
+  const fd=new FormData();fd.append('file',f);
+  const r=await fetch('/api/upload',{method:'POST',body:fd});const d=await r.json();
+  if(d.error){logOut('✗ '+esc(d.error));return}
+  let h='<details class="results"><summary>Hasil decode ('+esc(d.file)+', '+d.size+' B, XOR: '+(d.layered?'ya':'tidak')+')</summary><table><tr><th>Field</th><th>Password</th></tr>';
+  (d.passwords||[]).forEach(p=>h+='<tr><td class="mono">'+esc(p.name)+'</td><td class="mono">'+esc(p.plain)+'</td></tr>');
+  h+='</table></details>';$('r-cfg').innerHTML=h;
+  logOut('✓ decode selesai (sumber: '+esc(d.file)+')')}
+
+(async function(){const i=await api('/api/info');$('info').innerHTML=
+  'ONLINE · Python '+i.python+'<br>'+i.app+' · '+i.time})();
+</script>
+</body>
+</html>
