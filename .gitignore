@@ -9,3 +9,6 @@ apk/out/
 apk/gen/
 apk/classes/
 *.keystore
+build/
+dist/*.exe
+*.spec

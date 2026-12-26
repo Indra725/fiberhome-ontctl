@@ -1,0 +1,42 @@
+name: Build Windows EXE
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install pyinstaller pycryptodome
+      - name: Build DAFFIYANER ONT exe
+        run: pyinstaller --noconfirm --onefile --windowed --name "DAFFIYANER-ONT" --add-data "web;web" ont-web.py
+      - name: Upload exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DAFFIYANER-ONT-exe
+          path: dist/DAFFIYANER-ONT.exe
+      - name: Publish exe to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0
+          name: DAFFIYANER ONT Controller v1.0
+          body: |
+            DAFFIYANER ONT Controller — Web UI (latar biru + logo).
+
+            Apa yang ada di rilis ini:
+            - Windows .exe (build otomatis GitHub Actions): klik dua kali →
+              server menyala di http://127.0.0.1:8080 + browser terbuka.
+            - Android APK dist/DAFFIYANER-ONT-v1.0.apk (minSdk 21 / Android 5.0+).
+
+            Etika: hanya untuk perangkat milik sendiri. Bukan brute force
+            massal, bukan backdoor, bukan scanner lintas perangkat.
+          files: |
+            dist/DAFFIYANER-ONT.exe
+            dist/DAFFIYANER-ONT-v1.0.apk
