@@ -1,0 +1,27 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DAFFIYANER</title><style>
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;
+font-family:system-ui,sans-serif;color:#fff;align-items:center;justify-content:center;
+background:linear-gradient(160deg,#071b42,#0d3f9e 60%,#1454c8);text-align:center;padding:24px}
+.logo{font-size:40px;font-weight:800;letter-spacing:2px}
+.s{letter-spacing:5px;font-size:13px;color:#8fd0ff;margin-top:6px}
+.box{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);
+border-radius:14px;padding:18px;max-width:420px;margin:20px auto;font-size:14px;line-height:1.7}
+code{background:rgba(0,0,0,.35);padding:2px 6px;border-radius:6px;font-size:12.5px;word-break:break-all}
+button{width:100%;margin-top:10px;border:none;border-radius:12px;padding:14px;font-size:15px;
+font-weight:800;cursor:pointer;background:#fff;color:#0d3f9e}
+button.alt{background:transparent;color:#8fd0ff;border:1px solid #8fd0ff}
+#sv{font-size:12px;margin-top:14px;color:#a8e0ff}
+</style></head><body>
+<div class="logo">DAFFIYANER</div>
+<div class="s">ONT CONTROLLER</div>
+<div class="box">
+  Aplikasi ini membuka panel kontrol ONT milik Anda.<br>
+  Server dijalankan lewat <b>Termux</b>:<br>
+  <code>cd ~/fiberhome-ontctl; python3 ont-web.py</code><br>
+  <button onclick="Daffi.openLive()">Buka Panel Kontrol</button>
+  <button class="alt" onclick="Daffi.tryTermux()">Coba nyalakan server lewat Termux</button>
+  <div id="sv"></div>
+</div>
+</body></html>

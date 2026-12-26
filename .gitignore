@@ -5,3 +5,7 @@ reports/*
 !reports/.gitkeep
 *.bin
 config.txt
+apk/out/
+apk/gen/
+apk/classes/
+*.keystore

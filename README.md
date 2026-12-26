@@ -83,3 +83,35 @@ web admin; bila CLI-nya berbeda, sesuaikan perintah di `ont-cmd.exp`.
 
 MIT — lihat `LICENSE` (algoritma password & kripto diambil dari referensi publik
 komunitas FiberHome).
+
+## Web UI — DAFFIYANER ONT Controller (latar biru + logo)
+
+Panel grafis yang sama di Termux, laptop, dan desktop:
+
+```bash
+python3 ont-web.py                 # default port 8080
+#   Termux/Wi-Fi: buka di browser http://127.0.0.1:8080
+#   HP lain :     http://<IP-ponsel>:8080   (lihat: ip -4 addr)
+python3 ont-web.py --host 127.0.0.1 --port 9000
+```
+
+Menu: Deteksi ONT · Password perangkat · Uji Telnet · Aktifkan Telnet ·
+Uplink PON→LAN · Decode Config (upload file). Setiap aksi yang mengubah
+perangkat butuh centang “perangkat milik saya” (consent).
+
+## Android — APK
+
+APK siap install: **`dist/DAFFIYANER-ONT-v1.0.apk`** (minSdk 21 = Android 5.0+;
+self-signed, bisa di-sideload). APK adalah panel WebView DAFFIYANER; backend
+dijalankan lewat Termux lalu panel terhubung ke 127.0.0.1:8080.
+
+- Sumber: folder `apk/` (activity Java, manifest, resource, aset).
+- Bangun ulang APK di Termux: `bash apk/build-apk.sh`
+  (butuh `aapt d8 apksigner openjdk-17 zip` dan `android.jar` SDK — lihat sript).
+- Update tanda tangan pakai `dist/daffi.keystore` (password: `daffiyaner`).
+
+## Windows — .exe / launcher
+
+- **README ringan:** `window/ontctl-web.bat` → klik dua kali, server + browser.
+- **.exe asli:** `window/BUILD-WINDOWS-EXE.md` → build sekali dengan PyInstaller
+  di komputer Windows (`python -m PyInstaller ...` menghasilkan `dist/DAFFIYANER-ONT.exe`).
