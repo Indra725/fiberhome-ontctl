@@ -251,8 +251,43 @@ def action_uplink(ip: str, lan: str, revert: bool) -> str:
     return _run_task(CmdTask(name, cmd))
 
 
+def action_wan_show(ip: str, mac: str = "") -> str:
+    sh = os.path.join(BASE, "ontctl.sh")
+    cmd = [sh, "wan", "show", ip, "--consent"]
+    if mac:
+        cmd += ["--mac", mac]
+    return _run_task(CmdTask("wan-show", cmd))
+
+
+def action_wan_add(ip: str, wtype: str, name: str, vlan: str, user: str,
+                   pwd: str, ipa: str, mask: str, gw: str, dns: str,
+                   ports: str, cmds: str, mac: str = "") -> str:
+    sh = os.path.join(BASE, "ontctl.sh")
+    cmd = [sh, "wan", "add", wtype, ip, "--consent"]
+    for flag, val in (("--name", name), ("--vlan", vlan), ("--user", user),
+                      ("--pass", pwd), ("--ip", ipa), ("--mask", mask),
+                      ("--gw", gw), ("--dns", dns), ("--ports", ports)):
+        if val:
+            cmd += [flag, val]
+    if cmds:
+        cmd += ["--cmds", cmds]
+    if mac:
+        cmd += ["--mac", mac]
+    return _run_task(CmdTask(f"wan-add-{wtype}", cmd))
+
+
+def action_wan_del(ip: str, name: str, mac: str = "") -> str:
+    sh = os.path.join(BASE, "ontctl.sh")
+    cmd = [sh, "wan", "del", name, ip, "--consent"]
+    if mac:
+        cmd += ["--mac", mac]
+    return _run_task(CmdTask("wan-del", cmd))
+
+
 HANDLERS = {"detect": action_detect, "pass": action_pass, "probe": action_probe,
-            "enable": action_enable, "uplink": action_uplink}
+            "enable": action_enable, "uplink": action_uplink,
+            "wan_show": action_wan_show, "wan_add": action_wan_add,
+            "wan_del": action_wan_del}
 
 _HTML = os.path.join(BUNDLE_DIR, "web", "index.html")
 if os.path.isfile(_HTML):
@@ -325,6 +360,30 @@ class Handler(BaseHTTPRequestHandler):
                 lan = data.get("lan") or "ge0/1"
                 revert = bool(data.get("revert"))
                 return self._json({"task": action_uplink(ip, lan, revert)})
+            if action == "wan_show":
+                consent = bool(data.get("consent"))
+                if not consent:
+                    return self._json({"error": "centang dulu: perangkat ini milik saya",
+                                       "need_consent": True}, 400)
+                return self._json({"task": action_wan_show(ip, data.get("mac") or "")})
+            if action == "wan_add":
+                consent = bool(data.get("consent"))
+                if not consent:
+                    return self._json({"error": "centang dulu: perangkat ini milik saya",
+                                       "need_consent": True}, 400)
+                return self._json({"task": action_wan_add(
+                    ip, data.get("wtype") or "pppoe", data.get("name") or "",
+                    data.get("vlan") or "", data.get("user") or "",
+                    data.get("pwd") or "", data.get("ipa") or "",
+                    data.get("mask") or "", data.get("gw") or "",
+                    data.get("dns") or "", data.get("ports") or "",
+                    data.get("cmds") or "", data.get("mac") or "")})
+            if action == "wan_del":
+                consent = bool(data.get("consent"))
+                if not consent:
+                    return self._json({"error": "centang dulu: perangkat ini milik saya",
+                                       "need_consent": True}, 400)
+                return self._json({"task": action_wan_del(ip, data.get("name") or "", data.get("mac") or "")})
             return self._json({"error": f"aksi tak dikenal: {action}"}, 400)
         if self.path.startswith("/api/upload"):
             if fh is None:

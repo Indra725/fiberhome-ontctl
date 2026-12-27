@@ -423,7 +423,7 @@ def main() -> int:
 
     if args.cmd == "probe":
         mac = args.mac
-        if not mac:
+        if not mac and sys.stdin.isatty():
             mac = input("MAC perangkat (opsional, contoh A0:98:05:12:34:56) [Enter=lewati]: ").strip()
             mac = mac or None
         su = args.superadmin

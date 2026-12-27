@@ -1,8 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/expect -f
 # ont-cmd.exp - otomasi telnet ONT milik sendiri.
 # Env: ONT_HOST ONT_PORT ONT_USER ONT_PASS ONT_MODE ONT_LAN ONT_ACT ONT_ENABLE
-#   ONT_MODE = root (interaktif) | uplink (pindah uplink PON->LAN) | probe (dump config)
+#   ONT_MODE = root (interaktif) | uplink (pindah uplink PON->LAN)
+#            | wan (buat/hapus WAN PPPoE/DHCP/Static/Bridge, permanen)
+#            | probe (dump config)
 #   ONT_ACT  = apply | revert   (untuk uplink)
+#   Untuk mode wan:
+#     ONT_WAN_TYPE = pppoe|dhcp|static|bridge
+#     ONT_WAN_ACT  = add | del | show     (del/show bisa tanpa telnet config)
+#     ONT_WAN_NAME ONT_WAN_VLAN ONT_WAN_USER ONT_WAN_PASS
+#     ONT_WAN_IP ONT_WAN_NETMASK ONT_WAN_GW ONT_WAN_DNS ONT_WAN_MTU ONT_WAN_PORTS
+#     ONT_WAN_CMDS = daftar perintah CLI (tiap baris 1 perintah) untuk
+#                    model yang sintaks-nya beda -> otomatis paling akhir = write memory
 set timeout 25
 set host  $env(ONT_HOST)
 set port  $env(ONT_PORT)
@@ -12,9 +21,22 @@ set mode  [expr {[info exists env(ONT_MODE)] ? $env(ONT_MODE) : "root"}]
 set lan   [expr {[info exists env(ONT_LAN)] ? $env(ONT_LAN) : "ge0/1"}]
 set act   [expr {[info exists env(ONT_ACT)] ? $env(ONT_ACT) : "apply"}]
 set dumpdir [expr {[info exists env(ONT_DUMPDIR)] ? $env(ONT_DUMPDIR) : ""}]
+set wantype [expr {[info exists env(ONT_WAN_TYPE)] ? $env(ONT_WAN_TYPE) : "pppoe"}]
+set wanact  [expr {[info exists env(ONT_WAN_ACT)] ? $env(ONT_WAN_ACT) : "add"}]
+set wanname [expr {[info exists env(ONT_WAN_NAME)] ? $env(ONT_WAN_NAME) : ""}]
+set wanvlan [expr {[info exists env(ONT_WAN_VLAN)] ? $env(ONT_WAN_VLAN) : "0"}]
+set wanuser [expr {[info exists env(ONT_WAN_USER)] ? $env(ONT_WAN_USER) : ""}]
+set wanpass [expr {[info exists env(ONT_WAN_PASS)] ? $env(ONT_WAN_PASS) : ""}]
+set wanip   [expr {[info exists env(ONT_WAN_IP)] ? $env(ONT_WAN_IP) : ""}]
+set wanmask [expr {[info exists env(ONT_WAN_NETMASK)] ? $env(ONT_WAN_NETMASK) : ""}]
+set wangw   [expr {[info exists env(ONT_WAN_GW)] ? $env(ONT_WAN_GW) : ""}]
+set wandns  [expr {[info exists env(ONT_WAN_DNS)] ? $env(ONT_WAN_DNS) : ""}]
+set wanmtu  [expr {[info exists env(ONT_WAN_MTU)] ? $env(ONT_WAN_MTU) : "1492"}]
+set wanports [expr {[info exists env(ONT_WAN_PORTS)] ? $env(ONT_WAN_PORTS) : ""}]
+set wancmds [expr {[info exists env(ONT_WAN_CMDS)] ? $env(ONT_WAN_CMDS) : ""}]
 
 set PROMPT {[#>] ?$}
-set BAD {(?i)(incorrect|invalid|failed|denied|wrong|access denied|login error)}
+set BAD {(incorrect|invalid|failed|denied|wrong|access denied|login error)}
 
 proc say {m} { puts "\n>>> $m" }
 proc drain {} {
@@ -39,19 +61,19 @@ say "Koneksi telnet $host:$port (user=$user)"
 spawn telnet $host $port
 
 expect {
-  -re {(?i)(login|username|user name)\s*[:>]} { send -- "$user\r" }
-  -re {(?i)password\s*[:>]}                    { send -- "$pass\r" }
+  -nocase -re {login|username|user name|user\s*[:>]} { send -- "$user\r" }
+  -nocase -re {password\s*[:>]}                       { send -- "$pass\r" }
   timeout { say "tidak ada prompt login (port 23 masih tertutup?)"; exit 3 }
 }
 
 expect {
-  -re {(?i)password\s*[:>]} { send -- "$pass\r" }
+  -nocase -re {password\s*[:>]} { send -- "$pass\r" }
   -re $PROMPT { }
   timeout { }
 }
 expect {
   -re $PROMPT { }
-  -re $BAD    { say "Login ditolak."; exit 4 }
+  -nocase -re $BAD    { say "Login ditolak."; exit 4 }
   timeout     { say "Tidak ada prompt."; exit 5 }
 }
 drain
@@ -61,13 +83,13 @@ if {[info exists env(ONT_ENABLE)]} {
   say "enable (privilege) ..."
   send -- "enable\r"
   expect {
-    -re {(?i)password\s*[:>]} { send -- "$env(ONT_ENABLE)\r" }
+    -nocase -re {password\s*[:>]} { send -- "$env(ONT_ENABLE)\r" }
     -re $PROMPT { }
     timeout { }
   }
   expect {
     -re $PROMPT { }
-    -re $BAD    { say "enable ditolak."; exit 6 }
+    -nocase -re $BAD    { say "enable ditolak."; exit 6 }
     timeout     { }
   }
   drain
@@ -93,8 +115,115 @@ if {$mode eq "uplink"} {
   sendc "show interface brief"
   sendc "show ip route"
   sendc "exit"
-  expect eof
+  catch {expect eof}
   say "Selesai."
+  exit 0
+}
+
+if {$mode eq "wan"} {
+  if {$wanact eq "show"} {
+    say "WAN: baca status..."
+    sendc "show wan"
+    sendc "show interface brief"
+    sendc "exit"
+    catch {expect eof}
+    say "Selesai."
+    exit 0
+  }
+  if {$wanact eq "del"} {
+    say "WAN: hapus koneksi $wanname (jika CLI mendukung)..."
+    if {$wancmds ne ""} {
+      set lines [split $wancmds "\n"]
+      foreach ln $lines {
+        set ln [string trim $ln]
+        if {$ln eq ""} { continue }
+        sendc $ln
+      }
+    } else {
+      sendc "configure terminal"
+      sendc "no wan $wanname"
+      sendc "exit"
+      sendc "write memory"
+      sendc "show wan"
+    }
+    sendc "exit"
+    catch {expect eof}
+    say "Selesai."
+    exit 0
+  }
+  # add / modify
+  say "WAN: buat koneksi type=$wantype name=$wanname vlan=$wanvlan ..."
+  if {$wancmds ne ""} {
+    # urutan perintah custom (model lain); kami jamin write memory di akhir apa pun
+    set lines [split $wancmds "\n"]
+    set have_write 0
+    foreach ln $lines {
+      set ln [string trim $ln]
+      if {$ln eq ""} { continue }
+      sendc $ln
+      if {[string match -nocase "*write*memory*" $ln]} { set have_write 1 }
+    }
+    if {!$have_write} {
+      sendc "write memory"
+    }
+  } else {
+    # Default HG6145F1 / keluarga FiberHome (broadband CLI).
+    # Sebagian firmware memakai 'interface wan <n>'; kami pakai yang umum + toleran error.
+    sendc "configure terminal"
+    switch -- $wantype {
+      "bridge" {
+        # koneksi bridge (transparan) di keluarga HG6145
+        sendc "interface wan 0/1 $wanname"            ;# boleh gagal -> lanjut
+        sendc "service type bridge"
+        sendc "dispose wan $wanname"
+        sendc "no nat"
+      }
+      "pppoe" {
+        sendc "interface wan 0/1 $wanname"
+        sendc "service type internet"
+        sendc "protocol pppoe"
+        if {$wanvlan ne "" && $wanvlan ne "0"} { sendc "vlan $wanvlan" }
+        sendc "ppp username $wanuser"
+        sendc "ppp password $wanpass"
+        if {$wanmtu ne ""} { sendc "mtu $wanmtu" }
+      }
+      "dhcp" {
+        sendc "interface wan 0/1 $wanname"
+        sendc "service type internet"
+        sendc "protocol ipoe"
+        sendc "ip address dhcp"
+        if {$wanvlan ne "" && $wanvlan ne "0"} { sendc "vlan $wanvlan" }
+      }
+      "static" {
+        sendc "interface wan 0/1 $wanname"
+        sendc "service type internet"
+        sendc "protocol ipoe"
+        sendc "ip address $wanip $wanmask"
+        if {$wangw ne ""} { sendc "ip route 0.0.0.0 0.0.0.0 $wangw" }
+        if {$wandns ne ""} { sendc "dns server $wandns" }
+        if {$wanvlan ne "" && $wanvlan ne "0"} { sendc "vlan $wanvlan" }
+      }
+      default {
+        say "type wan tidak dikenal: $wantype (pakai pppoe)"
+        sendc "interface wan 0/1 $wanname"
+      }
+    }
+    # bind port LAN jika diberikan (comma list "ge0/1,ge0/2")
+    if {$wanports ne ""} {
+      foreach p [split $wanports ","] {
+        set p [string trim $p]
+        if {$p ne ""} { sendc "lan bindport $p" }
+      }
+    }
+    sendc "exit"
+    sendc "write memory"           ;# PERMANEN
+  }
+  say "Verifikasi:"
+  sendc "show wan"
+  sendc "show interface brief"
+  sendc "exit"
+  catch {expect eof}
+  say "Selesai. Konfigurasi WAN sudah disimpan permanen."
   exit 0
 }
 
@@ -105,7 +234,7 @@ if {$mode eq "probe"} {
   sendc "show wan"
   sendc "show interface brief"
   sendc "exit"
-  expect eof
+  catch {expect eof}
   exit 0
 }
 

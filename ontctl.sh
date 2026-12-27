@@ -11,6 +11,13 @@
 #                                     probe lalu buka shell/CLI telnet interaktif
 #   ontctl uplink [PORT] [IP] [--revert] [--user U --pass P] [--mac ..] [--consent]
 #                                     pindahkan uplink PON -> port LAN via CLI
+#   ontctl wan show [IP] [--consent]
+#   ontctl wan add <TYPE> [IP] [--name N] [--vlan V] [--user U] [--pass P]
+#                         [--ip A] [--mask M] [--gw G] [--dns D] [--ports P1,P2]
+#                         [--cmds "cli1\ncli2"] [--teluser U --telpass P] [--consent]
+#                         TYPE = pppoe | dhcp | static | bridge
+#   ontctl wan del <NAME> [IP] [--consent]
+#                                     buat/hapus WAN (PERMANEN via write memory)
 #   ontctl help
 #
 # Etika: HANYA untuk perangkat yang Anda miliki / kelola resmi. Tidak ada
@@ -28,6 +35,9 @@ mkdir -p "$LOG_DIR"
 
 GATEWAYS="192.168.1.1 192.168.100.1 192.168.8.1 192.168.3.1 10.0.0.1 192.168.0.1"
 CONSENT=0
+MAC=""
+UNAME=""
+PW=""
 export ONT_ACT=apply
 
 say() { printf '\n[+] %s\n' "$*"; }
@@ -249,6 +259,79 @@ cmd_uplink() {
   expect -f "$EXP" 2>&1 | tee -a "$LOG_DIR/ontctl-uplink-$(date +%Y%m%d-%H%M%S).log"
 }
 
+cmd_wan() {
+  local sub="${1:-show}"; shift
+  local ip="" wtype="pppoe"
+  local wname="" wvlan="0" wuser="" wpass=""
+  local wip="" wmask="" wgw="" wdns="" wports="" wmtu="" wcmds=""
+  local rest=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      show|add|del) sub="$1"; shift ;;
+      --name)  wname="${2:-}";  shift 2 ;;
+      --vlan)  wvlan="${2:-0}"; shift 2 ;;
+      --user)  wuser="${2:-}";  shift 2 ;;
+      --pass)  wpass="${2:-}";  shift 2 ;;
+      --ip)    wip="${2:-}";    shift 2 ;;
+      --mask)  wmask="${2:-}";  shift 2 ;;
+      --gw)    wgw="${2:-}";    shift 2 ;;
+      --dns)   wdns="${2:-}";   shift 2 ;;
+      --mtu)   wmtu="${2:-}";   shift 2 ;;
+      --ports) wports="${2:-}"; shift 2 ;;
+      --cmds)  wcmds="${2:-}";  shift 2 ;;
+      --mac)   rest+=("$1" "${2:-}"); shift 2 ;;
+      --teluser) rest+=("--user" "${2:-}"); shift 2 ;;
+      --telpass) rest+=("--pass" "${2:-}"); shift 2 ;;
+      *)
+        case "$sub" in
+          add)
+            if [[ "$1" =~ ^(pppoe|dhcp|static|bridge)$ ]]; then wtype="$1"
+            elif [ -z "$ip" ] && [[ "$1" == *.* ]]; then ip="$1"
+            else warn "argumen tak dikenal: $1"; fi ;;
+          del) if [ -z "$wname" ]; then wname="$1"; elif [ -z "$ip" ] && [[ "$1" == *.* ]]; then ip="$1"; fi ;;
+          show) if [ -z "$ip" ] && [[ "$1" == *.* ]]; then ip="$1"; fi ;;
+        esac
+        shift ;;
+    esac
+  done
+  [ -z "$ip" ] && ip="$(pick_ip '')"
+  need_prog telnet expect python
+
+  case "$sub" in
+    show)
+      say "Membaca status WAN di $ip (read-only)..."
+      resolve_creds "$ip" "${rest[@]}" || return 1
+      export ONT_HOST="$ip" ONT_PORT=23 ONT_USER ONT_PASS ONT_MODE=wan ONT_WAN_ACT=show
+      expect -f "$EXP" 2>&1 | tee "$LOG_DIR/ontctl-wan-show-$(date +%Y%m%d-%H%M%S).log"
+      ;;
+    add)
+      consent "menambah/mengubah koneksi WAN type=$wtype di perangkat Anda"
+      resolve_creds "$ip" "${rest[@]}" || return 1
+      [ -z "$wname" ] && wname="INTERNET_R_VID_${wvlan}"
+      export ONT_HOST="$ip" ONT_PORT=23 ONT_USER ONT_PASS ONT_MODE=wan \
+             ONT_WAN_ACT=add ONT_WAN_TYPE="$wtype" ONT_WAN_NAME="$wname" \
+             ONT_WAN_VLAN="$wvlan" ONT_WAN_USER="$wuser" ONT_WAN_PASS="$wpass" \
+             ONT_WAN_IP="$wip" ONT_WAN_NETMASK="$wmask" ONT_WAN_GW="$wgw" \
+             ONT_WAN_DNS="$wdns" ONT_WAN_MTU="$wmtu" ONT_WAN_PORTS="$wports"
+      [ -n "$wcmds" ] && export ONT_WAN_CMDS="$wcmds"
+      say "WAN add type=$wtype name=$wname vlan=$wvlan di $ip (permanen)..."
+      expect -f "$EXP" 2>&1 | tee "$LOG_DIR/ontctl-wan-add-$wtype-$(date +%Y%m%d-%H%M%S).log"
+      ;;
+    del)
+      [ -z "$wname" ] && { warn "tentukan nama WAN: ontctl wan del <NAME> [IP]"; return 1; }
+      consent "menghapus koneksi WAN '$wname' di perangkat Anda"
+      resolve_creds "$ip" "${rest[@]}" || return 1
+      export ONT_HOST="$ip" ONT_PORT=23 ONT_USER ONT_PASS ONT_MODE=wan \
+             ONT_WAN_ACT=del ONT_WAN_NAME="$wname"
+      [ -n "$wcmds" ] && export ONT_WAN_CMDS="$wcmds"
+      say "WAN del '$wname' di $ip (permanen)..."
+      expect -f "$EXP" 2>&1 | tee "$LOG_DIR/ontctl-wan-del-$(date +%Y%m%d-%H%M%S).log"
+      ;;
+  esac
+}
+
+
+
 main() {
   [ $# -eq 0 ] && { usage; return 0; }
   local args=()
@@ -269,6 +352,7 @@ main() {
     enable)  cmd_enable "${rest[@]}" ;;
     root)    cmd_root "${rest[@]}" ;;
     uplink)  cmd_uplink "${rest[@]}" ;;
+    wan)     cmd_wan "${rest[@]}" ;;
     *)       usage ;;
   esac
 }

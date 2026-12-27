@@ -24,7 +24,14 @@ root. Berbasis pada proyek `ont-inspector` / `FiberHome-HG6145F1-Password-Genera
 | `ontctl enable [IP] --consent` | Panduan & polling aktifkan Telnet (menu resmi web admin) |
 | `ontctl root [IP] --consent` | Probe kredensial pabrik lalu buka shell/CLI telnet interaktif |
 | `ontctl uplink [lan] [IP] --consent` | **Uplink PON → port LAN** via CLI (`--revert` untuk kembali) |
+| `ontctl wan show [IP]` | Baca status WAN / koneksi aktif (read-only) |
+| `ontctl wan add <TYPE> ... --consent` | **Buat koneksi WAN** (PPPoE/DHCP/Static/Bridge) — **permanen** (`write memory`) |
+| `ontctl wan del <NAME> [IP] --consent` | Hapus koneksi WAN tertentu (permanen) |
 | `ont_fiberhome.py decode config.bin --dump out.txt` | Baca config terenkripsi (XOR 9527 + AES) → teks + password |
+
+> **Log file terpisah per aksi** (Termux & Web UI): setiap aksi menulis
+> lognya sendiri, mis. `logs/ontctl-wan-add-pppoe-*.log`, `logs/ontctl-uplink-*.log`,
+> `logs/ontctl-wan-show-*.log` — tidak tercampur dalam satu log global.
 
 ## Instalasi (Termux)
 
@@ -55,11 +62,29 @@ ontctl root 192.168.1.1 --consent
 ontctl uplink ge0/4 192.168.1.1 --consent
 ontctl uplink ge0/4 192.168.1.1 --revert --consent
 
-# 5) Decode config backup yang "acak"
+# 5) (FITUR BARU) Add WAN otomatis + Bridge — PERMANEN via write memory
+ontctl wan show 192.168.1.1 --consent                 # baca status WAN
+ontctl wan add pppoe  192.168.1.1 --vlan 50 --user user@isp --pass 'pass' --consent
+ontctl wan add dhcp   192.168.1.1 --vlan 100 --consent
+ontctl wan add static 192.168.1.1 --vlan 100 --ip 1.2.3.4 --mask 255.255.255.0 --gw 1.2.3.1 --consent
+ontctl wan add bridge 192.168.1.1 --vlan 100 --ports ge0/3,ge0/4 --consent
+ontctl wan del INTERNET_R_VID_50 192.168.1.1 --consent  # hapus koneksi
+
+#   Bila CLI telnet model/ISP Anda berbeda sintaksnya, kirim perintah sendiri:
+ontctl wan add pppoe 192.168.1.1 --cmds $'configure terminal\ninterface wan 1\n...' --consent
+
+# 6) Decode config backup yang "acak"
 python3 ont_fiberhome.py decode ~/Downloads/config.bin --dump config.txt
 cat config.txt                 # teks terbaca; password superadmin ikut tertampil
 python3 ont_fiberhome.py decode --hex <nilai_hex_di_config>
 ```
+
+> Aksi WAN dijalankan **di dalam sesi telnet asli ke router** (login → `configure
+> terminal` → perintah sesuai mode → `write memory` → verifikasi `show wan`), bukan
+> simulasi. Semua aksi butuh `--consent` (perangkat milik Anda). Untuk kredensial
+> telnet: isi otomatis lewat probe berbasis MAC, atau beri `--mac`, atau eksplisit
+> `--teluser gpon --telpass 'Fh@XXXXXX'` (jangan tertukar dengan `--user/--pass`
+> PPPoE).
 
 ## Detail kripto (terdokumentasi publik, diverifikasi)
 
@@ -96,8 +121,15 @@ python3 ont-web.py --host 127.0.0.1 --port 9000
 ```
 
 Menu: Deteksi ONT · Password perangkat · Uji Telnet · Aktifkan Telnet ·
-Uplink PON→LAN · Decode Config (upload file). Setiap aksi yang mengubah
-perangkat butuh centang “perangkat milik saya” (consent).
+Uplink PON→LAN · **WAN / Bridge** (PPPoE/DHCP/Static/Bridge + Hapus WAN) ·
+Decode Config (upload file). Setiap aksi yang mengubah perangkat butuh centang
+“perangkat milik saya” (consent).
+
+**Log terpisah per aksi:** kartu WAN/Bridge menampilkan hasilnya di panel
+lognya sendiri (`r-wan`); aksi uplink, detect, probe, dst masing-masing punya
+panel sendiri — klik “uplink” → log uplink saja, klik “wan” → log wan saja,
+tidak tercampur satu log global. Di terminal, log tiap aksi juga ditulis ke
+file terpisah di folder `logs/`.
 
 ## Android — APK Standalone (tanpa Termux)
 
