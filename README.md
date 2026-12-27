@@ -136,8 +136,11 @@ file terpisah di folder `logs/`.
 APK dibangun dari kode sumber di folder `apk/` (minSdk 21 = Android 5.0+;
 self-signed, bisa di-sideload). **100% standalone — tidak perlu Termux**
 maupun server `ont-web.py` terpisah; semua fitur (deteksi ONT, password MAC,
-probe telnet, panduan/polling aktifkan telnet, uplink PON→LAN via TCP, dan
+probe telnet, panduan/polling aktifkan telnet, uplink PON→LAN via TCP, **WAN /
+Bridge PPPoE/DHCP/Static + hapus WAN (permanen)**, dan
 decode config XOR 9527 + AES-128) berjalan langsung di dalam aplikasi.
+Log per aksi juga tampil di panel log masing-masing (`r-wan`, `r-uplink`,
+`r-enable`) di dalam APK.
 
 - Sumber: folder `apk/` (`MainActivity.java`, `OntEngine.java`, manifest, resource, aset UI).
 - Bangun ulang APK di Linux (dengan Android SDK) atau Termux: `bash apk/build-apk.sh`

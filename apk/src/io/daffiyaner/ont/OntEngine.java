@@ -748,4 +748,185 @@ public final class OntEngine {
             closeQuietly(sock);
         }
     }
+
+    // ---- WAN / Bridge (buat/hapus/lihat WAN) via raw TCP telnet --------------
+    // action = "show" | "add" | "del"
+    // wtype  = "pppoe" | "dhcp" | "static" | "bridge"
+    public static void runWanTask(String ip, String action, String wtype, String name,
+                                  String vlan, String user, String pass, String ipa,
+                                  String mask, String gw, String dns, String ports,
+                                  String cmds, String mac, String teluser, String telpass,
+                                  LogSink sink) {
+        String wtypeL = (wtype == null) ? "pppoe" : wtype.trim().toLowerCase();
+        String act = (action == null) ? "show" : action.trim();
+        if (act.startsWith("wan_")) {
+            act = act.substring(4);           // "wan_show" -> "show", dst
+        }
+        String wanName = (name == null || name.trim().isEmpty())
+                ? "INTERNET_R_VID_" + clean(vlan) : name.trim();
+        sink.write("Target: " + ip + ":23 | aksi: " + act
+                + " | type: " + wtypeL + " | name: " + wanName);
+
+        String useUser = teluser != null ? teluser.trim() : "";
+        String usePass = telpass != null ? telpass : "";
+        if (useUser.isEmpty() || usePass.isEmpty()) {
+            sink.write("Mencari kredensial pabrik perangkat (probe) ...");
+            JSONObject p = probeTelnet(ip, 23, mac);
+            if (!p.optBoolean("ok", false)) {
+                sink.write("[error] kredensial tidak ditemukan otomatis (" + p.optString("note") + ")");
+                sink.write("Isi User/Password telnet secara manual atau cek menu Password.");
+                return;
+            }
+            useUser = p.optString("user");
+            usePass = p.optString("password");
+            sink.write("Login terdeteksi: " + useUser);
+        }
+
+        Socket sock = null;
+        try {
+            sock = new Socket();
+            sock.connect(new InetSocketAddress(ip, 23), 5000);
+            String[] r1 = recvUntil(sock, new String[]{"login", "password"},
+                    new Pattern[]{LOGIN_PROMPT, PASS_PROMPT}, 5000);
+            if ("login".equals(r1[0])) {
+                sendLine(sock, useUser);
+                String[] r2 = recvUntil(sock, new String[]{"password", "prompt"},
+                        new Pattern[]{PASS_PROMPT, CLI_PROMPT}, 5000);
+                if ("password".equals(r2[0])) {
+                    sendLine(sock, usePass);
+                }
+            } else if ("password".equals(r1[0])) {
+                sendLine(sock, usePass);
+            } else {
+                sink.write("[error] tidak ada prompt login (port 23 masih tertutup?)");
+                return;
+            }
+            String[] r3 = recvUntil(sock, new String[]{"bad", "prompt"},
+                    new Pattern[]{BAD_LOGIN, CLI_PROMPT}, 6000);
+            if ("bad".equals(r3[0])) {
+                sink.write("[error] login telnet ditolak.");
+                return;
+            }
+            if ("".equals(r3[0])) {
+                sink.write("[error] tidak ada prompt CLI setelah login.");
+                return;
+            }
+
+            if ("show".equals(act)) {
+                sink.write("WAN: baca status ...");
+                sendCli(sock, "show wan", sink);
+                sendCli(sock, "show interface brief", sink);
+            } else if ("del".equals(act)) {
+                sink.write("WAN: hapus koneksi " + wanName + " ...");
+                if (cmds != null && !cmds.trim().isEmpty()) {
+                    sendCmdList(sock, cmds, true, sink);
+                } else {
+                    sendCli(sock, "configure terminal", sink);
+                    sendCli(sock, "no wan " + wanName, sink);
+                    sendCli(sock, "exit", sink);
+                    sendCli(sock, "write memory", sink);
+                    sendCli(sock, "show wan", sink);
+                }
+            } else {   // add / modify
+                sink.write("WAN: buat koneksi type=" + wtypeL + " name=" + wanName + " ...");
+                if (cmds != null && !cmds.trim().isEmpty()) {
+                    sendCmdList(sock, cmds, true, sink);
+                } else {
+                    sendCli(sock, "configure terminal", sink);
+                    if ("bridge".equals(wtypeL)) {
+                        sendCli(sock, "interface wan 0/1 " + wanName, sink);
+                        sendCli(sock, "service type bridge", sink);
+                        sendCli(sock, "dispose wan " + wanName, sink);
+                        sendCli(sock, "no nat", sink);
+                    } else if ("pppoe".equals(wtypeL)) {
+                        sendCli(sock, "interface wan 0/1 " + wanName, sink);
+                        sendCli(sock, "service type internet", sink);
+                        sendCli(sock, "protocol pppoe", sink);
+                        if (clean(vlan).length() > 0 && !"0".equals(clean(vlan))) {
+                            sendCli(sock, "vlan " + clean(vlan), sink);
+                        }
+                        sendCli(sock, "ppp username " + clean(user), sink);
+                        sendCli(sock, "ppp password " + clean(pass), sink);
+                    } else if ("dhcp".equals(wtypeL)) {
+                        sendCli(sock, "interface wan 0/1 " + wanName, sink);
+                        sendCli(sock, "service type internet", sink);
+                        sendCli(sock, "protocol ipoe", sink);
+                        sendCli(sock, "ip address dhcp", sink);
+                        if (clean(vlan).length() > 0 && !"0".equals(clean(vlan))) {
+                            sendCli(sock, "vlan " + clean(vlan), sink);
+                        }
+                    } else if ("static".equals(wtypeL)) {
+                        sendCli(sock, "interface wan 0/1 " + wanName, sink);
+                        sendCli(sock, "service type internet", sink);
+                        sendCli(sock, "protocol ipoe", sink);
+                        sendCli(sock, "ip address " + clean(ipa) + " " + clean(mask), sink);
+                        if (clean(gw).length() > 0) {
+                            sendCli(sock, "ip route 0.0.0.0 0.0.0.0 " + clean(gw), sink);
+                        }
+                        if (clean(dns).length() > 0) {
+                            sendCli(sock, "dns server " + clean(dns), sink);
+                        }
+                        if (clean(vlan).length() > 0 && !"0".equals(clean(vlan))) {
+                            sendCli(sock, "vlan " + clean(vlan), sink);
+                        }
+                    } else {
+                        sink.write("type wan tidak dikenal: " + wtypeL + " (pakai pppoe)");
+                        sendCli(sock, "interface wan 0/1 " + wanName, sink);
+                    }
+                    // bind port LAN (comma list "ge0/1,ge0/2")
+                    if (ports != null && !ports.trim().isEmpty()) {
+                        for (String p : ports.split(",")) {
+                            String p2 = p.trim();
+                            if (!p2.isEmpty()) {
+                                sendCli(sock, "lan bindport " + p2, sink);
+                            }
+                        }
+                    }
+                    sendCli(sock, "exit", sink);
+                    sendCli(sock, "write memory", sink);   // PERMANEN
+                }
+                sink.write("Verifikasi:");
+                sendCli(sock, "show wan", sink);
+                sendCli(sock, "show interface brief", sink);
+            }
+            try {
+                sendLine(sock, "exit");
+            } catch (IOException ignored) {
+            }
+            if ("show".equals(act)) {
+                sink.write("[selesai] Selesai membaca status WAN (read-only).");
+            } else if ("del".equals(act)) {
+                sink.write("[selesai] WAN dihapus dan disimpan permanen.");
+            } else {
+                sink.write("[selesai] Konfigurasi WAN sudah disimpan permanen.");
+            }
+        } catch (IOException e) {
+            sink.write("[error] koneksi gagal: " + e.getMessage());
+        } finally {
+            closeQuietly(sock);
+        }
+    }
+
+    private static String clean(String s) {
+        return s == null ? "" : s.trim();
+    }
+
+    // Kirim daftar perintah CLI (tiap baris 1 perintah); pastikan write memory di akhir.
+    private static void sendCmdList(Socket sock, String cmds, boolean forceWrite,
+                                    LogSink sink) throws IOException {
+        boolean haveWrite = false;
+        for (String line : cmds.split("\n")) {
+            String c = line.trim();
+            if (c.isEmpty()) {
+                continue;
+            }
+            sendCli(sock, c, sink);
+            if (c.toLowerCase().contains("write memory")) {
+                haveWrite = true;
+            }
+        }
+        if (forceWrite && !haveWrite) {
+            sendCli(sock, "write memory", sink);
+        }
+    }
 }

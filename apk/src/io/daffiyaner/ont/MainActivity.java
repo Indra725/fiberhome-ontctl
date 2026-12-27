@@ -338,6 +338,40 @@ public class MainActivity extends Activity {
                                 out = new JSONObject();
                                 out.put("task", task);
                             }
+                        } else if ("wan_show".equals(action) || "wan_add".equals(action)
+                                || "wan_del".equals(action)) {
+                            if (!data.optBoolean("consent", false)) {
+                                out = errorJson("centang dulu: perangkat ini milik saya");
+                                out.put("need_consent", true);
+                            } else {
+                                final String wact = action;
+                                final String wtype = data.optString("wtype", "pppoe");
+                                final String wname = data.optString("name", "");
+                                final String wvlan = data.optString("vlan", "");
+                                final String wuser = data.optString("user", "");
+                                final String wpass = data.optString("pass", "");
+                                final String wip = data.optString("ipa", "");
+                                final String wmask = data.optString("mask", "");
+                                final String wgw = data.optString("gw", "");
+                                final String wdns = data.optString("dns", "");
+                                final String wports = data.optString("ports", "");
+                                final String wcmds = data.optString("cmds", "");
+                                final String mac = data.optString("mac", "");
+                                final String teluser = data.optString("teluser", "");
+                                final String telpass = data.optString("telpass", "");
+                                String taskLabel = "wan-" + (wact.contains("show") ? "show"
+                                        : wact.contains("del") ? "del" : wtype);
+                                String task = startTask(taskLabel, new RunnableWithSink() {
+                                    @Override
+                                    public void run(OntEngine.LogSink sink) {
+                                        OntEngine.runWanTask(ip, wact, wtype, wname, wvlan, wuser,
+                                                wpass, wip, wmask, wgw, wdns, wports, wcmds,
+                                                mac, teluser, telpass, sink);
+                                    }
+                                });
+                                out = new JSONObject();
+                                out.put("task", task);
+                            }
                         } else {
                             out = errorJson("aksi tak dikenal: " + action);
                         }

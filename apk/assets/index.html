@@ -129,6 +129,8 @@
       <label class="chk"><input type="checkbox" id="c-enable">
         <span>Ya, ini perangkat milik saya</span></label>
       <button onclick="startEnable()">Aktifkan Telnet</button>
+      <div class="mono" id="r-enable" style="background:#f1f5f9;border-radius:10px;padding:10px;
+        min-height:60px;overflow:auto;font-size:12px;white-space:pre-wrap">(log aksi akt. telnet di sini)</div>
     </section>
 
     <!-- Uplink -->
@@ -148,6 +150,50 @@
         <label class="chk"><input type="checkbox" id="c-uplink">
           <span>Perangkat milik saya</span></label>
       </div>
+      <div class="mono" id="r-uplink" style="background:#f1f5f9;border-radius:10px;padding:10px;
+        min-height:80px;overflow:auto;font-size:12px;white-space:pre-wrap">(log aksi uplink di sini — terpisah dari aksi lain)</div>
+    </section>
+
+    <!-- WAN / Bridge -->
+    <section class="card">
+      <h3><span class="ic">🌐</span>WAN / Bridge</h3>
+      <p>Buat koneksi WAN (PPPoE/DHCP/Static) atau Bridge — <b>permanen</b> via telnet.</p>
+      <div class="row">
+        <select id="wantype" style="flex:1;width:100%">
+          <option value="pppoe">PPPoE (login ISP)</option>
+          <option value="dhcp">DHCP / IPoE</option>
+          <option value="static">Static IP</option>
+          <option value="bridge">Bridge (transparan)</option>
+        </select>
+        <button class="ghost" onclick="startWanShow()">Baca WAN</button>
+      </div>
+      <div class="row">
+        <input id="wanvlan" placeholder="VLAN (0=tidak)" value="0">
+        <input id="wanports" placeholder="Port: ge0/1,ge0/2">
+      </div>
+      <div class="row">
+        <input id="wanuser" placeholder="PPPoE user">
+        <input id="wanpass" type="password" placeholder="PPPoE pass">
+      </div>
+      <div class="row" id="wan-static" style="display:none">
+        <input id="wanip" placeholder="IP">
+        <input id="wanmask" placeholder="Netmask">
+      </div>
+      <div class="row" id="wan-static2" style="display:none">
+        <input id="wangw" placeholder="Gateway">
+        <input id="wandns" placeholder="DNS">
+      </div>
+      <div class="row">
+        <input id="wanname" placeholder="Nama WAN (auto)">
+        <button onclick="startWanAdd()">Buat (permanen)</button>
+      </div>
+      <div class="row">
+        <button class="ghost" onclick="startWanDel()">🗑 Hapus WAN</button>
+        <label class="chk"><input type="checkbox" id="c-wan">
+          <span>Perangkat milik saya</span></label>
+      </div>
+      <div class="mono" id="r-wan" style="background:#f1f5f9;border-radius:10px;padding:10px;
+        min-height:90px;overflow:auto;font-size:12px;white-space:pre-wrap">(log aksi WAN di sini — terpisah dari aksi lain)</div>
     </section>
 
     <!-- Decode config -->
@@ -294,11 +340,30 @@ function poll(key){
   },800);
 }
 
+// poll log TASK ke panel log PRIBADI per aksi (tidak tercampur di log global)
+function panelPoll(elId,key){
+  const el=$(elId);
+  if(el._t)clearInterval(el._t);
+  el._t=setInterval(()=>{
+    try{
+      const raw=window.Daffi.pollTask(key);
+      const d=JSON.parse(raw||'{}');
+      if(d.error){el.textContent='[error] '+d.error;clearInterval(el._t);return}
+      el.textContent=(el.textContent===''?'':el.textContent+'\n')+(d.log||'');
+      el.scrollTop=el.scrollHeight;
+      if(d.done)clearInterval(el._t);
+    }catch(e){
+      el.textContent='[error] gagal membaca log: '+e;
+      clearInterval(el._t);
+    }
+  },800);
+}
+
 async function startEnable(){
   if(!$('c-enable').checked){logOut('⚠ centang dulu "ini perangkat milik saya"');return}
   try{
     const d=await callNative({action:'enable',ip:ipv(),consent:true});
-    if(d.task){$('log').textContent='Menjalankan…';poll(d.task)}else logOut('✗ '+d.error);
+    if(d.task){$('r-enable').textContent='Menjalankan…';panelPoll('r-enable',d.task)}else logOut('✗ '+d.error);
   }catch(e){logOut('✗ '+e.message)}
 }
 
@@ -310,7 +375,45 @@ async function startUplink(revert){
   const pass=$('u-pass').value;
   try{
     const d=await callNative({action:'uplink',ip:ipv(),lan,revert,mac,user,pass,consent:true});
-    if(d.task){$('log').textContent='Menjalankan…';poll(d.task)}else logOut('✗ '+d.error);
+    if(d.task){$('r-uplink').textContent='Menjalankan…';panelPoll('r-uplink',d.task)}else logOut('✗ '+d.error);
+  }catch(e){logOut('✗ '+e.message)}
+}
+
+// ---- WAN / Bridge (log terpisah di kartu sendiri) ----
+function wanTypeToggle(){const s=$('wantype').value;
+  const st=(s==='static');
+  $('wan-static').style.display=st?'flex':'none';
+  $('wan-static2').style.display=st?'flex':'none';
+  $('wanuser').style.display=(s==='pppoe')?'':'none';
+  $('wanpass').style.display=(s==='pppoe')?'':'none';
+}
+async function startWanShow(){
+  if(!$('c-wan').checked){logOut('⚠ centang dulu "perangkat milik saya"');return}
+  try{
+    const d=await callNative({action:'wan_show',ip:ipv(),consent:true,mac:$('mac').value.trim()});
+    if(d.task){$('r-wan').textContent='Menjalankan…';panelPoll('r-wan',d.task)}else logOut('✗ '+d.error);
+  }catch(e){logOut('✗ '+e.message)}
+}
+async function startWanAdd(){
+  if(!$('c-wan').checked){logOut('⚠ centang dulu "perangkat milik saya"');return}
+  const mac=$('mac').value.trim();
+  const body={action:'wan_add',ip:ipv(),consent:true,mac,
+    wtype:$('wantype').value, vlan:$('wanvlan').value||'0',
+    name:$('wanname').value||'', ports:$('wanports').value||'',
+    user:$('wanuser').value||'', pass:$('wanpass').value||'',
+    ipa:$('wanip').value||'', mask:$('wanmask').value||'',
+    gw:$('wangw').value||'', dns:$('wandns').value||''};
+  try{
+    const d=await callNative(body);
+    if(d.task){$('r-wan').textContent='Menjalankan…';panelPoll('r-wan',d.task)}else logOut('✗ '+d.error);
+  }catch(e){logOut('✗ '+e.message)}
+}
+async function startWanDel(){
+  const name=($('wanname').value||'').trim();
+  if(!name){logOut('⚠ isi dulu nama WAN untuk dihapus');return}
+  try{
+    const d=await callNative({action:'wan_del',ip:ipv(),name,consent:true,mac:$('mac').value.trim()});
+    if(d.task){$('r-wan').textContent='Menjalankan…';panelPoll('r-wan',d.task)}else logOut('✗ '+d.error);
   }catch(e){logOut('✗ '+e.message)}
 }
 
@@ -349,6 +452,8 @@ async function decodeHex(){
   }catch(e){}
   $('info').textContent='MODE PRATINJAU (buka lewat APK)';
 })();
+wanTypeToggle();
+if($('wantype'))$('wantype').addEventListener('change',wanTypeToggle);
 </script>
 </body>
 </html>
