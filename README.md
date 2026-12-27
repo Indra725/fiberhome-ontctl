@@ -99,16 +99,19 @@ Menu: Deteksi ONT · Password perangkat · Uji Telnet · Aktifkan Telnet ·
 Uplink PON→LAN · Decode Config (upload file). Setiap aksi yang mengubah
 perangkat butuh centang “perangkat milik saya” (consent).
 
-## Android — APK
+## Android — APK Standalone (tanpa Termux)
 
-APK siap install: **`dist/DAFFIYANER-ONT-v1.0.apk`** (minSdk 21 = Android 5.0+;
-self-signed, bisa di-sideload). APK adalah panel WebView DAFFIYANER; backend
-dijalankan lewat Termux lalu panel terhubung ke 127.0.0.1:8080.
+APK dibangun dari kode sumber di folder `apk/` (minSdk 21 = Android 5.0+;
+self-signed, bisa di-sideload). **100% standalone — tidak perlu Termux**
+maupun server `ont-web.py` terpisah; semua fitur (deteksi ONT, password MAC,
+probe telnet, panduan/polling aktifkan telnet, uplink PON→LAN via TCP, dan
+decode config XOR 9527 + AES-128) berjalan langsung di dalam aplikasi.
 
-- Sumber: folder `apk/` (activity Java, manifest, resource, aset).
-- Bangun ulang APK di Termux: `bash apk/build-apk.sh`
+- Sumber: folder `apk/` (`MainActivity.java`, `OntEngine.java`, manifest, resource, aset UI).
+- Bangun ulang APK di Linux (dengan Android SDK) atau Termux: `bash apk/build-apk.sh`
   (butuh `aapt d8 apksigner openjdk-17 zip` dan `android.jar` SDK — lihat script).
-- Update tanda tangan pakai `dist/daffi.keystore` (password: `daffiyaner`).
+- Update tanda tangan pakai `daffi.keystore` (password: `daffiyaner`, atau atur env `KEYSTORE`/`KEYSTORE_PASS`).
+- Catatan: file `ont-web.py` tetap disimpan di repo untuk kebutuhan Windows `.exe` / launcher desktop.
 
 ## Windows — .exe / launcher
 
@@ -116,12 +119,12 @@ dijalankan lewat Termux lalu panel terhubung ke 127.0.0.1:8080.
 - **.exe asli:** `window/BUILD-WINDOWS-EXE.md` → build sekali dengan PyInstaller
   di komputer Windows (`python -m PyInstaller ...` menghasilkan `dist/DAFFIYANER-ONT.exe`).
 
-## Build otomatis (.exe tanpa komputer Windows)
+## Build otomatis (.exe + .apk di GitHub Actions)
 
 Repo ini punya **GitHub Actions** (`.github/workflows/build-exe.yml`):
-setiap push ke `main` (atau lewat tab **Actions → Build Windows EXE → Run workflow**),
+setiap push ke `main` (atau lewat tab **Actions → Build Windows EXE & Android APK → Run workflow**),
 output:
 - **`DAFFIYANER-ONT.exe`** (Windows, PyInstaller 1-file) dipublish ke **Releases** tab;
-- **`DAFFIYANER-ONT-v1.0.apk`** ikut dilampirkan ke rilis yang sama.
+- **`DAFFIYANER-ONT-v1.0.apk`** (Android standalone, tanpa Termux) ikut dibangun dari `apk/` dan dilampirkan ke rilis yang sama.
 
 Unduh dari: repo → tab **Releases** → aset `DAFFIYANER-ONT.exe` / `.apk`.

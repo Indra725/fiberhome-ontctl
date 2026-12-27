@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build Windows EXE & Android APK
 on:
   push:
     branches: [main]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: write
 jobs:
-  build:
+  build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,41 @@ jobs:
         with:
           name: DAFFIYANER-ONT-exe
           path: dist/DAFFIYANER-ONT.exe
-      - name: Publish exe to GitHub Release
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build standalone Android APK
+        env:
+          OUT_DIR: out
+          APK_NAME: DAFFIYANER-ONT-v1.0.apk
+        run: bash apk/build-apk.sh
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DAFFIYANER-ONT-apk
+          path: apk/out/DAFFIYANER-ONT-v1.0.apk
+
+  release:
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download exe artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: DAFFIYANER-ONT-exe
+          path: release-assets
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: DAFFIYANER-ONT-apk
+          path: release-assets
+      - name: Publish artifacts to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0
@@ -31,12 +65,13 @@ jobs:
             DAFFIYANER ONT Controller — Web UI (latar biru + logo).
 
             Apa yang ada di rilis ini:
-            - Windows .exe (build otomatis GitHub Actions): klik dua kali →
-              server menyala di http://127.0.0.1:8080 + browser terbuka.
-            - Android APK dist/DAFFIYANER-ONT-v1.0.apk (minSdk 21 / Android 5.0+).
+            - **Android APK `DAFFIYANER-ONT-v1.0.apk`** (minSdk 21 / Android 5.0+):
+              **100% standalone tanpa Termux** dan tanpa server lokal terpisah.
+            - **Windows `.exe` `DAFFIYANER-ONT.exe`** (build otomatis GitHub Actions):
+              klik dua kali → server lokal menyala di http://127.0.0.1:8080 + browser terbuka.
 
             Etika: hanya untuk perangkat milik sendiri. Bukan brute force
             massal, bukan backdoor, bukan scanner lintas perangkat.
           files: |
-            dist/DAFFIYANER-ONT.exe
-            dist/DAFFIYANER-ONT-v1.0.apk
+            release-assets/DAFFIYANER-ONT.exe
+            release-assets/DAFFIYANER-ONT-v1.0.apk
