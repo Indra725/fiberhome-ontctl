@@ -187,42 +187,67 @@ async function go(a){
     $('p-detect').innerHTML='port: 23 '+badge(d.ports['23'])+' · 22 '+badge(d.ports['22'])
       +' · 80 '+badge(d.ports['80'])+' · server: '+esc(d.web.server||'-');
     sx('r-detect',pp({Judul:d.web.title,Server:d.web.server,MAC:d.mac}));
-    if(d.mac&&!/^[0-9A-F]{12}$/.test(d.mac||' ')[0]){} }
+    if(d.mac&&/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(d.mac)&&!$('mac').value.trim()){$('mac').value=d.mac} }
   if(a==='pass'){const m=$('mac').value.trim().toUpperCase();const d=await api('/api/action',{action:'pass',mac:m});
     if(d.ok){sx('r-pass',pp({MAC:d.mac,superadmin:d.superadmin,telnet:d.telnet}))}
-    else{logOut('✗ '+esc(d.error))} }
+    else{logOut('✗ '+d.error)} }
   if(a==='probe'){sx('r-probe','<b>mencoba…</b>');const d=await api('/api/action',{action:'probe',ip,mac:$('mac').value});
     sx('r-probe',pp({user:d.user,password:d.password,prompt:d.prompt,tried:d.tried,note:d.note}));
-    logOut((d.ok?'✓ BERHASIL: ':'✗ gagal: ')+esc(d.user+' / '+d.password)+'  ('+esc(d.note||'')+')') }
+    logOut((d.ok?'✓ BERHASIL: ':'✗ gagal: ')+(d.user||'-')+' / '+(d.password||'-')+'  ('+(d.note||'')+')') }
 }
 
-function logOut(s){$('log').innerHTML=(s||'')+'\n'+(new Date().toLocaleTimeString())+' — '+($('log').innerText==='(hasil aksi muncul di sini)'?'':$('log').innerHTML)}
+function logOut(s){
+  const el=$('log');
+  const prev=el.textContent==='(hasil aksi muncul di sini)'?'':el.textContent;
+  el.textContent=(new Date().toLocaleTimeString())+' — '+(s||'')+(prev?'\n'+prev:'');
+}
 function poll(key){if(taskTimer)clearInterval(taskTimer)
-  taskTimer=setInterval(async()=>{const d=await api('/api/log?t='+key);
-    $('log').innerText=($('log').innerText===''?'':$('log').innerText+'\n') + d.log;
-    $('log').scrollTop=$('log').scrollHeight;
-    if(d.done)clearInterval(taskTimer)},900)}
+  taskTimer=setInterval(async()=>{
+    try{
+      const d=await api('/api/log?t='+encodeURIComponent(key));
+      if(d.error){$('log').textContent='[error] '+d.error;clearInterval(taskTimer);return}
+      $('log').textContent=d.log||'';
+      $('log').scrollTop=$('log').scrollHeight;
+      if(d.done)clearInterval(taskTimer);
+    }catch(e){
+      $('log').textContent='[error] gagal membaca log: '+e;
+      clearInterval(taskTimer);
+    }
+  },900)}
 
 async function startEnable(){if(!$('c-enable').checked){logOut('⚠ centang dulu "ini perangkat milik saya"');return}
   const d=await api('/api/action',{action:'enable',ip:ipv(),consent:true});
-  if(d.task){$('log').innerText='';poll(d.task)}else logOut('✗ '+esc(d.error))}
+  if(d.task){$('log').textContent='';poll(d.task)}else logOut('✗ '+d.error)}
 
 async function startUplink(revert){if(!$('c-uplink').checked){logOut('⚠ centang dulu "perangkat milik saya"');return}
   const lan=$('lan').value||'ge0/4';
   const d=await api('/api/action',{action:'uplink',ip:ipv(),lan,revert,consent:true});
-  if(d.task){$('log').innerText='';poll(d.task)}else logOut('✗ '+esc(d.error))}
+  if(d.task){$('log').textContent='';poll(d.task)}else logOut('✗ '+d.error)}
 
 async function uploadCfg(){const f=$('cfg').files[0];if(!f){logOut('⚠ pilih file config dulu');return}
   const fd=new FormData();fd.append('file',f);
   const r=await fetch('/api/upload',{method:'POST',body:fd});const d=await r.json();
-  if(d.error){logOut('✗ '+esc(d.error));return}
-  let h='<details class="results"><summary>Hasil decode ('+esc(d.file)+', '+d.size+' B, XOR: '+(d.layered?'ya':'tidak')+')</summary><table><tr><th>Field</th><th>Password</th></tr>';
-  (d.passwords||[]).forEach(p=>h+='<tr><td class="mono">'+esc(p.name)+'</td><td class="mono">'+esc(p.plain)+'</td></tr>');
-  h+='</table></details>';$('r-cfg').innerHTML=h;
-  logOut('✓ decode selesai (sumber: '+esc(d.file)+')')}
+  if(d.error){logOut('✗ '+d.error);return}
+  const pws=d.passwords||[];
+  let h='<details class="results" open><summary>Hasil decode ('+esc(d.file)+', '+d.size+' B, XOR: '+(d.layered?'ya':'tidak')+')</summary>';
+  if(pws.length){
+    h+='<table><tr><th>Field</th><th>Password</th></tr>';
+    pws.forEach(p=>h+='<tr><td class="mono">'+esc(p.name)+'</td><td class="mono">'+esc(p.plain)+'</td></tr>');
+    h+='</table>';
+  }else{
+    h+='<div class="warn" style="margin-top:8px">Tidak ada field password yang terbaca otomatis.</div>';
+  }
+  h+='</details>';$('r-cfg').innerHTML=h;
+  logOut('✓ decode selesai (sumber: '+d.file+')')}
 
-(async function(){const i=await api('/api/info');$('info').innerHTML=
-  'ONLINE · Python '+i.python+'<br>'+i.app+' · '+i.time})();
+(async function(){
+  try{
+    const i=await api('/api/info');
+    $('info').innerHTML='ONLINE · Python '+esc(i.python)+'<br>'+esc(i.app)+' · '+esc(i.time);
+  }catch(e){
+    $('info').textContent='OFFLINE';
+  }
+})();
 </script>
 </body>
 </html>

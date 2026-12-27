@@ -5,7 +5,7 @@
 # Subperintah:
 #   ontctl detect [IP]                temukan + fingerprint ONT, baca MAC
 #   ontctl status [IP]                cek port 23/22/80 + banner
-#   ontctl pass  --mac AA:BB:..:FF    generate password perangkat (web+telnat)
+#   ontctl pass  --mac AA:BB:..:FF    generate password perangkat (web+telnet)
 #   ontctl enable [IP] [--consent]    cek & panduan aktifkan Telnet di web admin
 #   ontctl root   [IP] [--user U --pass P] [--mac ..] [--consent]
 #                                     probe lalu buka shell/CLI telnet interaktif
@@ -39,8 +39,12 @@ usage() { awk 'NR>1 && /^#/{print substr($0,3)} NR>1 && !/^#/{exit}' "$0"; }
 need_prog() {
   for p in "$@"; do
     if ! command -v "$p" >/dev/null 2>&1; then
-      say "Memasang $p ..."
-      pkg install -y "$p" >/dev/null 2>&1 || die "gagal instal $p (jalankan: pkg install -y $p)"
+      if command -v pkg >/dev/null 2>&1; then
+        say "Memasang $p ..."
+        pkg install -y "$p" >/dev/null 2>&1 || die "gagal instal $p (jalankan: pkg install -y $p)"
+      else
+        die "program '$p' tidak ditemukan. Pasang dulu paket '$p' di sistem Anda."
+      fi
     fi
   done
 }
@@ -88,7 +92,7 @@ fingerprint() {
 arp_mac() {
   local ip="$1"
   local mac
-  mac="$(ip neigh show "$ip" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/){print $i; exit}}')"
+  mac="$(ip neigh show "$ip" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/){print $i; exit}}')"
   [ -n "$mac" ] && echo "$mac" | tr 'a-z' 'A-Z'
 }
 
@@ -98,7 +102,7 @@ port_open() {
 }
 
 cmd_detect() {
-  local ip; ip="$(pick_ip "$1")"; [ -z "$ip" ] && ip=192.168.1.1
+  local ip; ip="$(pick_ip "${1:-}")"; [ -z "$ip" ] && ip=192.168.1.1
   say "Target ONT: $ip"
   fingerprint "$ip"
   local mac; mac="$(arp_mac "$ip")"
@@ -113,7 +117,7 @@ cmd_detect() {
 }
 
 cmd_status() {
-  local ip; ip="$(pick_ip "$1")"
+  local ip; ip="$(pick_ip "${1:-}")"
   say "Status $ip"
   local t23 t80 t22
   t23="$(port_open "$ip" 23)"; t80="$(port_open "$ip" 80)"; t22="$(port_open "$ip" 22)"
@@ -147,7 +151,7 @@ cmd_pass() {
 }
 
 cmd_enable() {
-  local ip; ip="$(pick_ip "$1")"
+  local ip; ip="$(pick_ip "${1:-}")"
   consent "membuka akses telnet di perangkat Anda"
   say "Memeriksa $ip ..."
   local t23; t23="$(port_open "$ip" 23)"
@@ -174,8 +178,9 @@ cmd_enable() {
 }
 
 resolve_creds() {
-  # resolve_creds IP [--user U --pass P --mac M] ; set global UNAME/PW/MAC
+  # resolve_creds IP [--user U --pass P --mac M] ; set global ONT_USER/ONT_PASS
   local ip="$1"; shift
+  local UNAME="" PW="" MAC=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --user) UNAME="${2:-}"; shift 2 ;;
@@ -203,10 +208,19 @@ resolve_creds() {
 }
 
 cmd_root() {
-  local ip; ip="$(pick_ip "$1")"
+  local ip="" rest=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --user|--pass|--mac) rest+=("$1" "${2:-}"); shift 2 ;;
+      *)
+        if [ -z "$ip" ]; then ip="$1"; fi
+        shift ;;
+    esac
+  done
+  ip="$(pick_ip "$ip")"
   consent "membuka shell/CLI telnet root di perangkat Anda"
-  need_prog telnet expect python
-  resolve_creds "$ip" "$@" || return 1
+  need_prog telnet expect python3
+  resolve_creds "$ip" "${rest[@]}" || return 1
   export ONT_HOST="$ip" ONT_PORT=23 ONT_USER ONT_PASS ONT_MODE=root ONT_LAN=ge0/1
   say "Membuka shell telnet $ip sebagai ${ONT_USER} (ketik exit untuk keluar)..."
   expect -f "$EXP" 2>&1 | tee -a "$LOG_DIR/ontctl-$(date +%Y%m%d-%H%M%S).log"
@@ -227,7 +241,7 @@ cmd_uplink() {
   done
   [ -z "$ip" ] && ip="$(pick_ip '')"
   consent "memindahkan uplink PON->LAN ($act) di perangkat Anda"
-  need_prog telnet expect python
+  need_prog telnet expect python3
   resolve_creds "$ip" "${rest[@]}" || return 1
 
   export ONT_HOST="$ip" ONT_PORT=23 ONT_USER ONT_PASS ONT_MODE=uplink ONT_LAN="$lan" ONT_ACT="$act"
@@ -237,21 +251,24 @@ cmd_uplink() {
 
 main() {
   [ $# -eq 0 ] && { usage; return 0; }
-  local cmd=""
+  local args=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --consent) CONSENT=1; shift ;;
       help|-h|--help) usage; return 0 ;;
-      *) cmd="$1"; shift; break ;;
+      *) args+=("$1"); shift ;;
     esac
   done
+  [ ${#args[@]} -eq 0 ] && { usage; return 0; }
+  local cmd="${args[0]}"
+  local rest=("${args[@]:1}")
   case "$cmd" in
-    detect)  cmd_detect "$@" ;;
-    status)  cmd_status "$@" ;;
-    pass)    cmd_pass "$@" ;;
-    enable)  cmd_enable "$@" ;;
-    root)    cmd_root "$@" ;;
-    uplink)  cmd_uplink "$@" ;;
+    detect)  cmd_detect "${rest[@]}" ;;
+    status)  cmd_status "${rest[@]}" ;;
+    pass)    cmd_pass "${rest[@]}" ;;
+    enable)  cmd_enable "${rest[@]}" ;;
+    root)    cmd_root "${rest[@]}" ;;
+    uplink)  cmd_uplink "${rest[@]}" ;;
     *)       usage ;;
   esac
 }

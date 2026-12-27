@@ -14,17 +14,27 @@ import argparse
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-BASE = os.path.dirname(os.path.abspath(__file__))
-if BASE not in sys.path:
-    sys.path.insert(0, BASE)
+if getattr(sys, "frozen", False):
+    BUNDLE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
+    BASE = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    BUNDLE_DIR = os.path.dirname(os.path.abspath(__file__))
+    BASE = BUNDLE_DIR
+
+for _p in (BUNDLE_DIR, BASE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 try:
     import ont_fiberhome as fh
 except Exception:  # pragma: no cover
@@ -101,7 +111,7 @@ def arp_mac(ip: str) -> str:
     try:
         r = subprocess.run(["ip", "neigh", "show", ip], capture_output=True, text=True, timeout=3)
         m = re.search(r"([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", r.stdout)
-        return m.group(0).replace(":", "").upper()[:12] if m else ""
+        return m.group(0).upper() if m else ""
     except Exception:
         return ""
 
@@ -171,6 +181,8 @@ def action_detect(ip: str) -> dict:
 
 
 def action_pass(mac: str) -> dict:
+    if fh is None:
+        return {"ok": False, "error": "modul ont_fiberhome tidak tersedia"}
     mac = (mac or "").strip().upper()
     if not mac or not re.match(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$", mac):
         return {"ok": False, "error": "format MAC salah, contoh AA:BB:CC:DD:EE:FF"}
@@ -179,6 +191,9 @@ def action_pass(mac: str) -> dict:
 
 
 def action_probe(ip: str, mac: str) -> dict:
+    if fh is None:
+        return {"ok": False, "user": "", "password": "", "prompt": "", "tried": 0,
+                "note": "modul ont_fiberhome tidak tersedia"}
     r = fh.probe_telnet(ip, 23, mac=mac or None)
     return {"ok": r["ok"], "user": r["user"], "password": r["password"],
             "prompt": r["prompt"], "tried": r["tried"], "note": r["note"]}
@@ -211,20 +226,40 @@ def action_enable(ip: str) -> str:
     return _run_task(EnableTask(ip))
 
 
+class MessageTask(Task):
+    def __init__(self, name: str, msg: str):
+        self.msg = msg
+        super().__init__(name)
+
+    def work(self):
+        self.write(self.msg)
+
+
 def action_uplink(ip: str, lan: str, revert: bool) -> str:
-    args = [sys.executable]  # placeholder jika sub proses; pakai ontctl langsung
+    name = "uplink-" + ("revert" if revert else "apply")
     sh = os.path.join(BASE, "ontctl.sh")
-    cmd = [sh, "uplink", lan, ip, "--consent"]
+    if not os.path.isfile(sh):
+        return _run_task(MessageTask(name, "[error] ontctl.sh tidak ditemukan di " + BASE +
+                                     " (fitur uplink membutuhkan bash/expect/telnet di Termux/Linux)"))
+    bash = shutil.which("bash")
+    if not bash:
+        return _run_task(MessageTask(name, "[error] bash tidak tersedia di sistem ini "
+                                     "(jalankan fitur uplink dari Termux/Linux)"))
+    cmd = [bash, sh, "uplink", lan, ip, "--consent"]
     if revert:
         cmd.append("--revert")
-    return _run_task(CmdTask("uplink-" + ("revert" if revert else "apply"), cmd))
+    return _run_task(CmdTask(name, cmd))
 
 
 HANDLERS = {"detect": action_detect, "pass": action_pass, "probe": action_probe,
             "enable": action_enable, "uplink": action_uplink}
 
-_HTML = os.path.join(BASE, "web", "index.html")
-PAGE = open(_HTML, encoding="utf-8").read() if os.path.isfile(_HTML) else "<h1>DAFFIYANER</h1>""" 
+_HTML = os.path.join(BUNDLE_DIR, "web", "index.html")
+if os.path.isfile(_HTML):
+    with open(_HTML, encoding="utf-8") as _f:
+        PAGE = _f.read()
+else:
+    PAGE = "<h1>DAFFIYANER</h1>"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -239,28 +274,33 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send(self, data: bytes, ctype: str):
-        self.send_response(200)
+    def _send(self, data: bytes, ctype: str, code: int = 200):
+        self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):  # noqa
-        if self.path == "/" or self.path.startswith("/?"):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/":
             return self._send(PAGE.encode("utf-8"), "text/html; charset=utf-8")
-        if self.path.startswith("/api/info"):
+        if parsed.path == "/api/info":
             return self._json({"app": "DAFFIYANER ONT Controller", "ok": True,
                                "python": sys.version.split()[0],
                                "fh": bool(fh), "time": time.strftime("%H:%M:%S")})
-        if self.path.startswith("/api/log"):
-            key = self.path.split("=", 1)[1] if "=" in self.path else ""
+        if parsed.path == "/api/log":
+            qs = urllib.parse.parse_qs(parsed.query)
+            key = (qs.get("t") or [""])[0]
             t = TASKS.get(key)
             return self._json(t.json() if t else {"error": "task tidak ada"})
-        return self._send(b"404", "text/plain")
+        return self._send(b"404 Not Found", "text/plain; charset=utf-8", code=404)
 
     def do_POST(self):  # noqa
-        ln = int(self.headers.get("Content-Length") or 0)
+        try:
+            ln = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._json({"error": "Content-Length tidak valid"}, 400)
         raw = self.rfile.read(ln)
         if self.path.startswith("/api/action"):
             try:
@@ -287,6 +327,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"task": action_uplink(ip, lan, revert)})
             return self._json({"error": f"aksi tak dikenal: {action}"}, 400)
         if self.path.startswith("/api/upload"):
+            if fh is None:
+                return self._json({"error": "modul ont_fiberhome tidak tersedia"}, 500)
             try:
                 import email.parser
                 import email.policy
@@ -294,17 +336,19 @@ class Handler(BaseHTTPRequestHandler):
                 pre = ("MIME-Version: 1.0\r\nContent-Type: " + ct + "\r\n\r\n").encode()
                 msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(pre + raw)
                 payload = None
+                filename = "config.bin"
                 for part in msg.walk():
                     if part.get_content_maintype() == "application" or \
                        part.get_filename():
                         payload = part.get_payload(decode=True) or b""
-                        filename = part.get_filename() or "config.bin"
+                        filename = os.path.basename(part.get_filename() or "config.bin")
                 if not payload:
                     return self._json({"error": "tidak ada file terkirim"}, 400)
                 tmp = os.path.join(BASE, ".uploads")
                 os.makedirs(tmp, exist_ok=True)
-                p = os.path.join(tmp, "upload_" + str(int(time.time())) + ".bin")
-                open(p, "wb").write(payload)
+                p = os.path.join(tmp, f"upload_{int(time.time())}.bin")
+                with open(p, "wb") as f:
+                    f.write(payload)
                 res = fh.decode_file(p)
                 return self._json(res | {"file": filename})
             except Exception as e:  # noqa: BLE001
@@ -315,16 +359,26 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> int:
     ap = argparse.ArgumentParser(prog="ont-web",
                                  description="DAFFIYANER ONT Controller (Web UI)")
-    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--host", default="127.0.0.1" if getattr(sys, "frozen", False) else "0.0.0.0")
     ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--open", action="store_true", help="buka browser otomatis saat server aktif")
+    ap.add_argument("--no-browser", action="store_true", help="jangan buka browser otomatis")
     a = ap.parse_args()
-    print(f"DAFFIYANER ONT Controller berjalan di  http://127.0.0.1:{a.port}")
-    print("Di HP lain di jaringan sama: http://<IP-ponsel>:8080  (lihat: ip -4 addr)")
+    url = f"http://127.0.0.1:{a.port}"
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    if sys.stdout is not None:
+        print(f"DAFFIYANER ONT Controller berjalan di  {url}")
+        print("Di HP lain di jaringan sama: http://<IP-ponsel>:8080  (lihat: ip -4 addr)")
+    if (a.open or getattr(sys, "frozen", False)) and not a.no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:
-        ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
+        srv.serve_forever()
     except KeyboardInterrupt:
         return 0
+    finally:
+        srv.server_close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

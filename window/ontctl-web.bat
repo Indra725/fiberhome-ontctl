@@ -15,8 +15,7 @@ if errorlevel 1 (
   exit /b 1
 )
 echo  [1/2] Menyalakan server di http://127.0.0.1:8080
-start "" http://127.0.0.1:8080
-python ont-web.py --host 127.0.0.1 --port 8080
+python ont-web.py --host 127.0.0.1 --port 8080 --open
 echo.
 echo  Server berhenti. Tutup jendela ini.
 pause

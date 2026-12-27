@@ -31,18 +31,32 @@ AES_KEY_CBC = b"opqrstuvwxyz{|}~"   # fhencrypt login web (key == iv)
 XOR_CONST = 9527
 
 
+def _pkcs7_pad(data: bytes, block: int = 16) -> bytes:
+    n = block - (len(data) % block)
+    return data + bytes([n]) * n
+
+
+def _pkcs7_unpad(data: bytes, block: int = 16) -> bytes:
+    if not data or len(data) % block != 0:
+        return data
+    n = data[-1]
+    if 1 <= n <= block and data.endswith(bytes([n]) * n):
+        return data[:-n]
+    return data
+
+
 def _aes(data: bytes, key: bytes, iv: bytes | None, decrypt: bool = True) -> bytes:
     """AES-128 ECB/CBC PKCS7 via pycryptodome, fallback openssl CLI."""
     if not data:
+        return b""
+    if decrypt and len(data) % 16 != 0:
         return b""
     try:
         from Crypto.Cipher import AES
         from Crypto.Util.Padding import pad, unpad
 
-        if not decrypt and len(data) % 16 != 0:
+        if not decrypt:
             data = pad(data, 16)
-        if decrypt and len(data) % 16 != 0:
-            return b""
         mode = AES.MODE_CBC if iv is not None else AES.MODE_ECB
         cipher = AES.new(key, mode, iv=iv) if iv is not None else AES.new(key, mode)
         out = cipher.decrypt(data) if decrypt else cipher.encrypt(data)
@@ -52,30 +66,23 @@ def _aes(data: bytes, key: bytes, iv: bytes | None, decrypt: bool = True) -> byt
             except ValueError:
                 pass
         return out
-    except Exception:
+    except ImportError:
         import subprocess  # fallback openssl
+
         algo = "aes-128-cbc" if iv is not None else "aes-128-ecb"
-        if not decrypt:
-            import tempfile
-            with tempfile.NamedTemporaryFile(delete=True) as tf:
-                if algo.endswith("cbc"):
-                    p = subprocess.run(
-                        ["openssl", "enc", "-" + algo, "-K", key.hex().upper(),
-                         "-iv", iv.hex().upper(), "-nopad"], input=data, capture_output=True)
-                else:
-                    p = subprocess.run(
-                        ["openssl", "enc", "-" + algo, "-K", key.hex().upper(), "-nopad"],
-                        input=data, capture_output=True)
+        cmd = ["openssl", "enc"]
+        if decrypt:
+            cmd.append("-d")
         else:
-            if algo.endswith("cbc"):
-                p = subprocess.run(
-                    ["openssl", "enc", "-d", "-" + algo, "-K", key.hex().upper(),
-                     "-iv", iv.hex().upper(), "-nopad"], input=data, capture_output=True)
-            else:
-                p = subprocess.run(
-                    ["openssl", "enc", "-d", "-" + algo, "-K", key.hex().upper(), "-nopad"],
-                    input=data, capture_output=True)
-        return p.stdout
+            data = _pkcs7_pad(data, 16)
+        cmd += ["-" + algo, "-K", key.hex().upper()]
+        if iv is not None:
+            cmd += ["-iv", iv.hex().upper()]
+        cmd.append("-nopad")
+        p = subprocess.run(cmd, input=data, capture_output=True)
+        if p.returncode != 0:
+            return b""
+        return _pkcs7_unpad(p.stdout, 16) if decrypt else p.stdout
 
 
 def xor_decrypt(data: bytes) -> bytes:
@@ -175,7 +182,7 @@ def _try_password_decode(value: str, mac6: str = "") -> dict:
     # sudah plaintext (ASCII normal tanpa karakter aneh)
     if re.fullmatch(r"[ -~]{4,64}", v) and not re.fullmatch(r"[A-Fa-f0-9]{16,}", v):
         return {"raw": value, "plain": v}
-    if re.fullmatch(r"[A-Fa-f0-9]+", v) and len(v) >= 32:
+    if re.fullmatch(r"[A-Fa-f0-9]+", v) and len(v) >= 32 and len(v) % 32 == 0:
         try:
             data = binascii.unhexlify(v)
         except Exception:
@@ -222,12 +229,14 @@ def decode_text(text: bytes) -> list:
 
 
 def decode_file(path: str, dump_to: str | None = None) -> dict:
-    raw = open(path, "rb").read()
+    with open(path, "rb") as f:
+        raw = f.read()
     text = _pick_text(raw)
     readable = text.decode("utf-8", "replace")
     found = decode_text(text)
     if dump_to:
-        open(dump_to, "w", encoding="utf-8").write(readable)
+        with open(dump_to, "w", encoding="utf-8") as f:
+            f.write(readable)
     return {
         "size": len(raw),
         "layered": text is not raw,          # True = XOR 9527 dipakai
@@ -247,8 +256,8 @@ TELNET_CANDIDATES = [
 ]
 
 
-def _recv_until(sock: socket.socket, patterns: dict, timeout: float = 2.5) -> str:
-    """Baca sampai salah satu pola cocok. Return teks yang terbaca."""
+def _recv_until(sock: socket.socket, patterns: dict, timeout: float = 2.5) -> tuple[str, str]:
+    """Baca sampai salah satu pola cocok. Return (key, teks yang terbaca)."""
     sock.settimeout(0.3)
     buf = b""
     end = time.monotonic() + timeout
@@ -274,15 +283,22 @@ def _recv_until(sock: socket.socket, patterns: dict, timeout: float = 2.5) -> st
 
 
 def _build_candidates(mac6: str, superadmin: str) -> list:
+    pws = []
+    if superadmin:
+        pws.append(superadmin)
+    if mac6:
+        pws.append("Fh@" + mac6)
+    pws.extend(["gpon", "root", "1234", "admin"])
     pairs = []
     for user in ("gpon", "root", "admin", "gepon", "user"):
-        for pw in (superadmin, "Fh@" + mac6, "gpon", "root", "1234", "admin"):
+        for pw in pws:
             pairs.append((user, pw))
     # versi yang paling mungkin didahulukan
     order = []
+    preferred = {p for p in (f"Fh@{mac6}" if mac6 else "", superadmin, "gpon") if p}
     for user, pw in pairs:
-        if user == "gpon" and pw in ("Fh@" + mac6, superadmin, "gpon"):
-            order.insert(0 if pw == "Fh@" + mac6 else 1, (user, pw))
+        if user == "gpon" and pw in preferred:
+            order.insert(0 if mac6 and pw == "Fh@" + mac6 else len(order), (user, pw))
     seen, uniq = set(), []
     for p in order + pairs:
         if p in seen:

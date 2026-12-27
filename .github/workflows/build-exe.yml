@@ -16,7 +16,7 @@ jobs:
       - name: Install dependencies
         run: pip install pyinstaller pycryptodome
       - name: Build DAFFIYANER ONT exe
-        run: pyinstaller --noconfirm --onefile --windowed --name "DAFFIYANER-ONT" --add-data "web;web" ont-web.py
+        run: pyinstaller --noconfirm --onefile --windowed --name "DAFFIYANER-ONT" --hidden-import ont_fiberhome --add-data "web;web" ont-web.py
       - name: Upload exe artifact
         uses: actions/upload-artifact@v4
         with:

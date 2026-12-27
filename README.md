@@ -107,19 +107,19 @@ dijalankan lewat Termux lalu panel terhubung ke 127.0.0.1:8080.
 
 - Sumber: folder `apk/` (activity Java, manifest, resource, aset).
 - Bangun ulang APK di Termux: `bash apk/build-apk.sh`
-  (butuh `aapt d8 apksigner openjdk-17 zip` dan `android.jar` SDK — lihat sript).
+  (butuh `aapt d8 apksigner openjdk-17 zip` dan `android.jar` SDK — lihat script).
 - Update tanda tangan pakai `dist/daffi.keystore` (password: `daffiyaner`).
 
 ## Windows — .exe / launcher
 
-- **README ringan:** `window/ontctl-web.bat` → klik dua kali, server + browser.
+- **Launcher ringan:** `window/ontctl-web.bat` → klik dua kali, server + browser.
 - **.exe asli:** `window/BUILD-WINDOWS-EXE.md` → build sekali dengan PyInstaller
   di komputer Windows (`python -m PyInstaller ...` menghasilkan `dist/DAFFIYANER-ONT.exe`).
 
 ## Build otomatis (.exe tanpa komputer Windows)
 
 Repo ini punya **GitHub Actions** (`.github/workflows/build-exe.yml`):
-setiap push ke `main` (atau lewat tab **Actions → Build Windows EXE → Run workflow`)**,
+setiap push ke `main` (atau lewat tab **Actions → Build Windows EXE → Run workflow**),
 output:
 - **`DAFFIYANER-ONT.exe`** (Windows, PyInstaller 1-file) dipublish ke **Releases** tab;
 - **`DAFFIYANER-ONT-v1.0.apk`** ikut dilampirkan ke rilis yang sama.

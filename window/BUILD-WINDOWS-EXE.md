@@ -17,13 +17,14 @@ yang dibutuhkan supaya di Windows tinggal dua perintah.
 3. Install pembungkus:
    ```
    python -m pip install --upgrade pip
-   python -m pip install pyinstaller
+   python -m pip install pyinstaller pycryptodome
    ```
 
 4. Masuk ke folder proyek (tempat `ont-web.py`) lalu build:
    ```
    python -m PyInstaller --noconfirm --onefile --windowed ^
      --name "DAFFIYANER-ONT" ^
+     --hidden-import ont_fiberhome ^
      --add-data "web;web" ^
      --icon daffiyaner.ico ^
      ont-web.py
@@ -39,7 +40,7 @@ yang dibutuhkan supaya di Windows tinggal dua perintah.
 Buat file `daffiyaner.ico` dengan Python:
 ```
 python -m pip install pillow
-python -c "from PIL import Image; im=Image.open('web/icon.png'); im.save('daffiyaner.ico')"
+python -c "from PIL import Image; im=Image.open('apk/res/mipmap/ic_launcher.png'); im.save('daffiyaner.ico')"
 ```
 Jika tidak ada ikon, hapus baris `--icon ...` dari perintah di atas.
 
